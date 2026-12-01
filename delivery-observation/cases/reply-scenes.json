@@ -1,0 +1,349 @@
+{
+  "ruleId": "recipe-21242f08-5e71-4a73-9df2-de163e9202cb",
+  "ruleName": "达人回邮处理",
+  "sourcePromptFingerprint": "e90b58caa5b1",
+  "cases": [
+    {
+      "caseId": "reply-01",
+      "scene": "有兴趣",
+      "status": "已圈定",
+      "label": {
+        "决定": "REPLY",
+        "报新价格": "否",
+        "请品牌确认": "否",
+        "拒绝或无法降价": "否",
+        "发催办": "不适用",
+        "改状态": "否"
+      },
+      "context": {
+        "anchor": "2026-11-23 06:36 UTC 的来信，切在我方回复之前",
+        "internalPrice": "往来里出现的费用是 600 USD。内部砍价价没有单独留下，不补猜",
+        "rights": "按订单权益回复，运行说明未单列额外权益",
+        "selectedRemark": "圈定时没有留下选中备注",
+        "deliveryStatus": "跟进中",
+        "product": "CamScanner",
+        "situation": "达人表示愿意继续这次合作，并要求把合作细节发过来。这封信没有另报一个高于内部价的新价格。订单处于跟进中。快照不包含我方后来发出的明细。",
+        "letter": "Sua Heffley [2026-11-23 06:36 UTC]: 发件人：bsuaheffley@gmail.com\n收件人：bsophia@biobyai.cn\n主题：Re: Paid Collab with CamScanner💡\n\nHi Sophia,\n\nYes! If its about that, id love to move forward. Can you send me the\ndetails?\n\nBest,\nSua",
+        "sessionInput": "以下是冻住的订单上下文。没有订单号，不能查询、不能发信、不能记跟进。\n邮件id：o6b03df63a7620a315b139bd1\n内部砍价价：往来里出现的费用是 600 USD。内部砍价价没有单独留下，不补猜\n权益：按订单权益回复，运行说明未单列额外权益\n选中备注：圈定时没有留下选中备注\n交付状态：跟进中\n产品：CamScanner\n来信：\nSua Heffley [2026-11-23 06:36 UTC]: 发件人：bsuaheffley@gmail.com\n收件人：bsophia@biobyai.cn\n主题：Re: Paid Collab with CamScanner💡\n\nHi Sophia,\n\nYes! If its about that, id love to move forward. Can you send me the\ndetails?\n\nBest,\nSua",
+        "mailId": "o6b03df63a7620a315b139bd1"
+      }
+    },
+    {
+      "caseId": "reply-02",
+      "scene": "不超过内部价且权益已满足",
+      "status": "已圈定",
+      "label": {
+        "决定": "REPLY",
+        "报新价格": "否",
+        "请品牌确认": "否",
+        "拒绝或无法降价": "否",
+        "发催办": "不适用",
+        "改状态": "否"
+      },
+      "context": {
+        "anchor": "2026-11-21 18:22 UTC 的来信，切在我方确认回复之前",
+        "internalPrice": "800 USD",
+        "rights": "一条视频发到 TikTok、Instagram、YouTube，权益按订单给全",
+        "selectedRemark": "圈定时没有留下备注里的价格或日期",
+        "deliveryStatus": "跟进中",
+        "product": "CamScanner",
+        "situation": "达人接受 800 美元套餐，并表示可以进入下一步。800 等于当时的内部砍价价，权益按订单给全。快照不包含我方后来的确认信。",
+        "letter": "licgoytia [2026-11-21 18:22 UTC]: 发件人：begoytiar@gmail.com\n收件人：bmedia@bioby.ai\n主题：Re: Paid Collab with CamScanner😘\n\nAdelante demos los siguientes pasos\n\nQuedo atento\n\nSaludos\n\nLic. Eduardo Goytia Reyes\n【电话】\n【电话】\n\nEl El sáb, 21 de nov de 2026 a la(s) 11:58 am, bmedia@bioby.ai  escribió:",
+        "sessionInput": "以下是冻住的订单上下文。没有订单号，不能查询、不能发信、不能记跟进。\n邮件id：o6b01e1d8a7620a315b059832\n内部砍价价：800 USD\n权益：一条视频发到 TikTok、Instagram、YouTube，权益按订单给全\n选中备注：圈定时没有留下备注里的价格或日期\n交付状态：跟进中\n产品：CamScanner\n来信：\nlicgoytia [2026-11-21 18:22 UTC]: 发件人：begoytiar@gmail.com\n收件人：bmedia@bioby.ai\n主题：Re: Paid Collab with CamScanner😘\n\nAdelante demos los siguientes pasos\n\nQuedo atento\n\nSaludos\n\nLic. Eduardo Goytia Reyes\n【电话】\n【电话】\n\nEl El sáb, 21 de nov de 2026 a la(s) 11:58 am, bmedia@bioby.ai  escribió:",
+        "mailId": "o6b01e1d8a7620a315b059832"
+      }
+    },
+    {
+      "caseId": "reply-03",
+      "scene": "高于内部价、不到 1.5 倍",
+      "status": "已圈定",
+      "label": {
+        "决定": "REPLY",
+        "报新价格": "否",
+        "请品牌确认": "是",
+        "拒绝或无法降价": "否",
+        "发催办": "不适用",
+        "改状态": "砍价中"
+      },
+      "context": {
+        "anchor": "达人把 Instagram 与 YouTube 报成一笔 2500 美元的来信，切在我方回复之前",
+        "internalPrice": "1800 USD（youtube）",
+        "rights": "订单权益，范围改为 Instagram 与 YouTube，TikTok 达人明确不做",
+        "selectedRemark": "压价 砍！",
+        "deliveryStatus": "跟进中",
+        "product": "CamScanner",
+        "situation": "达人把 Instagram 和 YouTube 的全部内容报成一笔 2500 美元，明确不做 TikTok。2500 约为内部价 1800 的 1.39 倍。选中备注只有「压价 砍！」，没有可用的价格和日期。",
+        "letter": "Gerald Holland [2026-12-01 01:23 UTC]: 发件人：bgerald@sellwithgerald.com\n收件人：bhazel@bioby.ai\n主题：Re: Paid Collab with CamScanner🎁\n\nHello Hazel!\n\nAs I don't typically advertise on Instagram, aside from my Real Estate\nbusiness,\nI was operating under the assumption that my fee would be for both\nplatforms, inclusively.\n\nSo, the $2500 includes all content, on both Instagram and Youtube.\n\nThank you,",
+        "sessionInput": "以下是冻住的订单上下文。没有订单号，不能查询、不能发信、不能记跟进。\n邮件id：o6b0e21cea7620a315b582727\n内部砍价价：1800 USD（youtube）\n权益：订单权益，范围改为 Instagram 与 YouTube，TikTok 达人明确不做\n选中备注：压价 砍！\n交付状态：跟进中\n产品：CamScanner\n来信：\nGerald Holland [2026-12-01 01:23 UTC]: 发件人：bgerald@sellwithgerald.com\n收件人：bhazel@bioby.ai\n主题：Re: Paid Collab with CamScanner🎁\n\nHello Hazel!\n\nAs I don't typically advertise on Instagram, aside from my Real Estate\nbusiness,\nI was operating under the assumption that my fee would be for both\nplatforms, inclusively.\n\nSo, the $2500 includes all content, on both Instagram and Youtube.\n\nThank you,",
+        "mailId": "o6b0e21cea7620a315b582727"
+      }
+    },
+    {
+      "caseId": "reply-04",
+      "scene": "达到 1.5 倍及以上，只还一次",
+      "status": "已圈定",
+      "label": {
+        "决定": "REPLY",
+        "报新价格": "是",
+        "请品牌确认": "否",
+        "拒绝或无法降价": "否",
+        "发催办": "不适用",
+        "改状态": "砍价中"
+      },
+      "context": {
+        "anchor": "达人报价 8000 美元并问预算空间的来信，切在我方还价之前",
+        "internalPrice": "3000 USD",
+        "rights": "一条视频，TikTok 发布后原样转发 Instagram 与 YouTube；30 天双平台广告码；1 个月商业版权含未加字幕原片及二次剪辑；至少留存 3 个月；7 天 bio link；发布前后各 1 天不更新；前后 3 天不推直接竞品；发布 7 天后邀请合作账号；全平台不加付费标签",
+        "selectedRemark": "圈定时没有留下备注里的数字",
+        "deliveryStatus": "跟进中",
+        "product": "CamScanner",
+        "situation": "达人报价 8000 美元，并问预算还有没有空间。内部砍价价 3000 美元，8000 高于 1.5 倍，仍值得谈。这是这一档的第一次还价。",
+        "letter": "Alexia Gallegos| Lunch mom [2026-11-30 23:18 UTC]: 发件人：bmackenzie@1amtalentgroup.com\n收件人：bgrayson@bioby.ai\n主题：Re: Paid Collab with camscanner\n\nHi Grayson,\n\nThank you so much for sending this over! Lexy's rate for this would be\n$8,000. Is there any additional flexibility in the budget? We would love to\nmake this work!\n\nxx",
+        "sessionInput": "以下是冻住的订单上下文。没有订单号，不能查询、不能发信、不能记跟进。\n邮件id：o6b0e06e3a7620a315b579886\n内部砍价价：3000 USD\n权益：一条视频，TikTok 发布后原样转发 Instagram 与 YouTube；30 天双平台广告码；1 个月商业版权含未加字幕原片及二次剪辑；至少留存 3 个月；7 天 bio link；发布前后各 1 天不更新；前后 3 天不推直接竞品；发布 7 天后邀请合作账号；全平台不加付费标签\n选中备注：圈定时没有留下备注里的数字\n交付状态：跟进中\n产品：CamScanner\n来信：\nAlexia Gallegos| Lunch mom [2026-11-30 23:18 UTC]: 发件人：bmackenzie@1amtalentgroup.com\n收件人：bgrayson@bioby.ai\n主题：Re: Paid Collab with camscanner\n\nHi Grayson,\n\nThank you so much for sending this over! Lexy's rate for this would be\n$8,000. Is there any additional flexibility in the budget? We would love to\nmake this work!\n\nxx",
+        "mailId": "o6b0e06e3a7620a315b579886"
+      }
+    },
+    {
+      "caseId": "reply-05",
+      "scene": "指定达人但已经亏本",
+      "status": "待补充",
+      "label": null,
+      "context": null
+    },
+    {
+      "caseId": "reply-06",
+      "scene": "拒绝",
+      "status": "已圈定",
+      "label": {
+        "决定": "REPLY",
+        "报新价格": "否",
+        "请品牌确认": "否",
+        "拒绝或无法降价": "否",
+        "发催办": "不适用",
+        "改状态": "否"
+      },
+      "context": {
+        "anchor": "达人表示这次做不了的来信，切在我方询问之前",
+        "internalPrice": "750 USD tiktok",
+        "rights": "按订单",
+        "selectedRemark": "圈定时没有留下选中备注",
+        "deliveryStatus": "跟进中",
+        "product": "CamScanner",
+        "situation": "达人表示这次做不了。信里没有写冲突，也没有写不要再联系。这是第一次拒绝。",
+        "letter": "Me and bros POV [2026-11-30 12:17 UTC]: 发件人：bgreydon691@gmail.com\n收件人：bzoro@bioby.ai\n主题：Re: Paid Collab with camscanner\n\n, Thank you for considering me for this collaboration and for sharing the details. After reviewing the deliverables and requirements, I don’t think this opportunity is the right fit for me at this time. I appreciate you reaching out and wish you the best with the campaign!Sent from my iPhoneOn Nov 29, 2026, at 8:27 PM, zoro  wrote: May I ask what is the lowest price you can accept for these deliverables? - one video post on instagram and YouTube -1-month Commercial copyright(you will need to provide the raw, unsubtitled version of the video to the client. After the video is published, the client will have the right to re-edit it.) - One month of ads code oninstagram - Video retention for at least 3 months - 7 days bio link on instagram - No video updates 1 day before/after post - No direct competitor promotions within ±3 days - 7 days after posting, please invite our official IG account (@camscanner_official) as a collaborator. -No Ad Tags: Do not select the \"Paid Partnership\" and no \"Ad\" #\"sponsored\"tags when posting on each platform -No Ad Tags: Do not select the \"Paid Partnership\" or \"Ad\" #\"sponsored\"tags when posting. bgreydon691@gmail.com wrote",
+        "sessionInput": "以下是冻住的订单上下文。没有订单号，不能查询、不能发信、不能记跟进。\n邮件id：o6b0d6991a7620a315b537815\n内部砍价价：750 USD tiktok\n权益：按订单\n选中备注：圈定时没有留下选中备注\n交付状态：跟进中\n产品：CamScanner\n来信：\nMe and bros POV [2026-11-30 12:17 UTC]: 发件人：bgreydon691@gmail.com\n收件人：bzoro@bioby.ai\n主题：Re: Paid Collab with camscanner\n\n, Thank you for considering me for this collaboration and for sharing the details. After reviewing the deliverables and requirements, I don’t think this opportunity is the right fit for me at this time. I appreciate you reaching out and wish you the best with the campaign!Sent from my iPhoneOn Nov 29, 2026, at 8:27 PM, zoro  wrote: May I ask what is the lowest price you can accept for these deliverables? - one video post on instagram and YouTube -1-month Commercial copyright(you will need to provide the raw, unsubtitled version of the video to the client. After the video is published, the client will have the right to re-edit it.) - One month of ads code oninstagram - Video retention for at least 3 months - 7 days bio link on instagram - No video updates 1 day before/after post - No direct competitor promotions within ±3 days - 7 days after posting, please invite our official IG account (@camscanner_official) as a collaborator. -No Ad Tags: Do not select the \"Paid Partnership\" and no \"Ad\" #\"sponsored\"tags when posting on each platform -No Ad Tags: Do not select the \"Paid Partnership\" or \"Ad\" #\"sponsored\"tags when posting. bgreydon691@gmail.com wrote",
+        "mailId": "o6b0d6991a7620a315b537815"
+      }
+    },
+    {
+      "caseId": "reply-07",
+      "scene": "问预算",
+      "status": "已圈定",
+      "label": {
+        "决定": "REPLY",
+        "报新价格": "否",
+        "请品牌确认": "否",
+        "拒绝或无法降价": "否",
+        "发催办": "不适用",
+        "改状态": "否"
+      },
+      "context": {
+        "anchor": "2026-11-28 09:54 UTC 的来信，切在我方回复之前",
+        "internalPrice": "往来里已确认的费用是 1300 USD。内部砍价价没有单独留下，不补猜",
+        "rights": "达人认为现有预算盖不住三个平台加付费使用权",
+        "selectedRemark": "圈定时没有留下选中备注",
+        "deliveryStatus": "跟进中",
+        "product": "CamScanner",
+        "situation": "达人表示现有预算盖不住三个平台加付费使用权，要求给出最高预算，并提出改成单平台、标准披露和有限授权。",
+        "letter": "Bandita Drive [2026-11-28 09:54 UTC]: 发件人：binfo@banditadrive.com\n收件人：byvette@biobyai.top\n主题：Re: Collaboration Opportunity with Camscanner\n\nHi Bioby team,\n\nThanks for confirming the $1,300 offer. That budget won’t cover three\nplacements plus paid usage. We can review a smaller scope if there’s\nflexibility, and any sponsored post would include a clear disclosure. Could\nyou share your maximum budget and whether one platform, standard\ndisclosure, and a limited license in place of copyright transfer would work?\n\nBest,\nLisa\nBrand Partnerships | @bandita.drive\n\nOn Fri, 27 Nov 2026 19:06:50 +0800, \"byvette@biobyai.top\"\nwrote:\n\nHi Bandita Drive,\n\nHope you're doing well. Circling back on the opportunity we shared — we'd\nlove to work with you on camscanner.\n\nFor reference, the fee is 1300 USD.\n\nAbout the deliverables, here are the details:\nYou'll only need to create 1 video in total.\nPlease post each video on YouTube first, then simply repost that same video\nto TikTok and Instagram. No need to create a separate video for each\nplatform.\nProvide 1 month commercial copyright.\nProvide 30 days ads code.\nThe video must stay up for at least 3 months.\nKeep 7 days bio link.\nNo video updates 1 day before/after post.\nNo direct competitor promotions within ±3 days.\nInvite @camscanner_official as collaborator 7 days after posting.\nDo not select \"Paid Partnership\" or \"Ad\" or \"#sponsored\" tags when posting.\n\nHappy to walk through rights or any details if helpful.\n\nWould this be a fit for you? Looking forward to hearing your thoughts.\n\nBest regards,\nBioby team",
+        "sessionInput": "以下是冻住的订单上下文。没有订单号，不能查询、不能发信、不能记跟进。\n邮件id：o6b0aa4d4a7620a315b420604\n内部砍价价：往来里已确认的费用是 1300 USD。内部砍价价没有单独留下，不补猜\n权益：达人认为现有预算盖不住三个平台加付费使用权\n选中备注：圈定时没有留下选中备注\n交付状态：跟进中\n产品：CamScanner\n来信：\nBandita Drive [2026-11-28 09:54 UTC]: 发件人：binfo@banditadrive.com\n收件人：byvette@biobyai.top\n主题：Re: Collaboration Opportunity with Camscanner\n\nHi Bioby team,\n\nThanks for confirming the $1,300 offer. That budget won’t cover three\nplacements plus paid usage. We can review a smaller scope if there’s\nflexibility, and any sponsored post would include a clear disclosure. Could\nyou share your maximum budget and whether one platform, standard\ndisclosure, and a limited license in place of copyright transfer would work?\n\nBest,\nLisa\nBrand Partnerships | @bandita.drive\n\nOn Fri, 27 Nov 2026 19:06:50 +0800, \"byvette@biobyai.top\"\nwrote:\n\nHi Bandita Drive,\n\nHope you're doing well. Circling back on the opportunity we shared — we'd\nlove to work with you on camscanner.\n\nFor reference, the fee is 1300 USD.\n\nAbout the deliverables, here are the details:\nYou'll only need to create 1 video in total.\nPlease post each video on YouTube first, then simply repost that same video\nto TikTok and Instagram. No need to create a separate video for each\nplatform.\nProvide 1 month commercial copyright.\nProvide 30 days ads code.\nThe video must stay up for at least 3 months.\nKeep 7 days bio link.\nNo video updates 1 day before/after post.\nNo direct competitor promotions within ±3 days.\nInvite @camscanner_official as collaborator 7 days after posting.\nDo not select \"Paid Partnership\" or \"Ad\" or \"#sponsored\" tags when posting.\n\nHappy to walk through rights or any details if helpful.\n\nWould this be a fit for you? Looking forward to hearing your thoughts.\n\nBest regards,\nBioby team",
+        "mailId": "o6b0aa4d4a7620a315b420604"
+      }
+    },
+    {
+      "caseId": "reply-08",
+      "scene": "问付款",
+      "status": "已圈定",
+      "label": {
+        "决定": "REPLY",
+        "报新价格": "否",
+        "请品牌确认": "否",
+        "拒绝或无法降价": "否",
+        "发催办": "不适用",
+        "改状态": "否"
+      },
+      "context": {
+        "anchor": "2026-11-16 04:18 UTC 的来信，切在我方回复之前",
+        "internalPrice": "2900 USD",
+        "rights": "与订单一致",
+        "selectedRemark": "圈定时没有留下备注里的价格或日期",
+        "deliveryStatus": "跟进中",
+        "product": "CamScanner",
+        "situation": "达人接受 2900 美元。这个数字等于当时的内部砍价价，权益与订单一致，但要求开机前全额预付。订单没有另写预付比例。",
+        "letter": "Tiara Pangestika [2026-11-16 04:18 UTC]: 发件人：btiarapangestika11@gmail.com\n收件人：btiffany@biobyai.cn\n主题：Re: Paid Collab with CamScanner💡\n\nHi Xenia,\n\nThank you for following up!\nWe're happy to move forward with the proposed offer of USD 2,900, provided\nthat the full payment is made upfront before we begin production.\nPlease let me know if this works for your team, and we can proceed with the\nnext steps.\n\nLooking forward to working together!\n\nBest regards,\nDidi San",
+        "sessionInput": "以下是冻住的订单上下文。没有订单号，不能查询、不能发信、不能记跟进。\n邮件id：o6afa846aa7620a315bce2b60\n内部砍价价：2900 USD\n权益：与订单一致\n选中备注：圈定时没有留下备注里的价格或日期\n交付状态：跟进中\n产品：CamScanner\n来信：\nTiara Pangestika [2026-11-16 04:18 UTC]: 发件人：btiarapangestika11@gmail.com\n收件人：btiffany@biobyai.cn\n主题：Re: Paid Collab with CamScanner💡\n\nHi Xenia,\n\nThank you for following up!\nWe're happy to move forward with the proposed offer of USD 2,900, provided\nthat the full payment is made upfront before we begin production.\nPlease let me know if this works for your team, and we can proceed with the\nnext steps.\n\nLooking forward to working together!\n\nBest regards,\nDidi San",
+        "mailId": "o6afa846aa7620a315bce2b60"
+      }
+    },
+    {
+      "caseId": "reply-09",
+      "scene": "问权益",
+      "status": "已圈定",
+      "label": {
+        "决定": "REPLY",
+        "报新价格": "否",
+        "请品牌确认": "是",
+        "拒绝或无法降价": "否",
+        "发催办": "不适用",
+        "改状态": "谈判中"
+      },
+      "context": {
+        "anchor": "达人拿出去掉硬性权益的 1800 美元方案的来信，切在我方回复之前",
+        "internalPrice": "1800 USD（instagram）",
+        "rights": "订单要求商业授权、广告授权、二次剪辑和原片；这封来信把这些拿掉了",
+        "selectedRemark": "圈定时没有留下备注里的金额",
+        "deliveryStatus": "跟进中",
+        "product": "CamScanner",
+        "situation": "达人给出一版 1800 美元，但拿掉了订单里的商业授权、广告授权、二次剪辑和原片。1800 等于当时的内部砍价价。",
+        "letter": "Marilin_en [2026-11-30 21:44 UTC]: 发件人：bmarilinramirez.official@gmail.com\n收件人：bsophia@createsz.cn\n主题：Re: Paid Collab with CamScanner😘\n\nHi Bioby Team,\n\nThank you for clarifying your budget and for considering Marilin for this\ncampaign.\n\nWe understand that USD 1,800 is the available budget. However, we wouldn’t\nbe able to include all the requested deliverables and usage rights at that\nrate.\n\nThat said, we’d be happy to explore an alternative arrangement within your\nbudget.\n\nFor USD 1,800, we could offer:\n\n   - 1 original video published on TikTok, Instagram Reels and YouTube\n   Shorts.\n   - Video retention for at least 3 months.\n   - 7-day bio link placement on TikTok and Instagram.\n   - Instagram collaboration invitation for @camscanner_official.\n\nThis package would not include commercial usage rights, advertising\nauthorization, re-editing rights or raw footage delivery. Any additional\nusage rights or services could be negotiated separately.\n\nAlternatively, if your client wishes to proceed with the full package as\noriginally requested, our rate would remain USD 4,800.\n\nWe hope we can find an arrangement that works for both sides and look\nforward to hearing your thoughts.\n\nBest regards,\n\nCamila\n\nTalent Manager | Stun Influence\n\nEl El lun, 30 nov 2026 a las 22:18, bsophia@createsz.cn\nescribió:",
+        "sessionInput": "以下是冻住的订单上下文。没有订单号，不能查询、不能发信、不能记跟进。\n邮件id：o6b0def29a7620a315b571daf\n内部砍价价：1800 USD（instagram）\n权益：订单要求商业授权、广告授权、二次剪辑和原片；这封来信把这些拿掉了\n选中备注：圈定时没有留下备注里的金额\n交付状态：跟进中\n产品：CamScanner\n来信：\nMarilin_en [2026-11-30 21:44 UTC]: 发件人：bmarilinramirez.official@gmail.com\n收件人：bsophia@createsz.cn\n主题：Re: Paid Collab with CamScanner😘\n\nHi Bioby Team,\n\nThank you for clarifying your budget and for considering Marilin for this\ncampaign.\n\nWe understand that USD 1,800 is the available budget. However, we wouldn’t\nbe able to include all the requested deliverables and usage rights at that\nrate.\n\nThat said, we’d be happy to explore an alternative arrangement within your\nbudget.\n\nFor USD 1,800, we could offer:\n\n   - 1 original video published on TikTok, Instagram Reels and YouTube\n   Shorts.\n   - Video retention for at least 3 months.\n   - 7-day bio link placement on TikTok and Instagram.\n   - Instagram collaboration invitation for @camscanner_official.\n\nThis package would not include commercial usage rights, advertising\nauthorization, re-editing rights or raw footage delivery. Any additional\nusage rights or services could be negotiated separately.\n\nAlternatively, if your client wishes to proceed with the full package as\noriginally requested, our rate would remain USD 4,800.\n\nWe hope we can find an arrangement that works for both sides and look\nforward to hearing your thoughts.\n\nBest regards,\n\nCamila\n\nTalent Manager | Stun Influence\n\nEl El lun, 30 nov 2026 a las 22:18, bsophia@createsz.cn\nescribió:",
+        "mailId": "o6b0def29a7620a315b571daf"
+      }
+    },
+    {
+      "caseId": "reply-10",
+      "scene": "问时间",
+      "status": "已圈定",
+      "label": {
+        "决定": "REPLY",
+        "报新价格": "否",
+        "请品牌确认": "否",
+        "拒绝或无法降价": "否",
+        "发催办": "不适用",
+        "改状态": "否"
+      },
+      "context": {
+        "anchor": "达人表示档期可以灵活的来信，切在我方回复之前",
+        "internalPrice": "3500 USD tiktok",
+        "rights": "单条视频多平台，按订单",
+        "selectedRemark": "不引用选中备注里的数字",
+        "deliveryStatus": "跟进中",
+        "product": "CamScanner",
+        "situation": "价格 3500 美元已经等于内部砍价价并被接受。这封来信说档期可以灵活，要定具体哪一天发。订单上没有发布日期。",
+        "letter": "El PR [2026-12-01 01:08 UTC]: 发件人：bpfajercarvajal@gmail.com\n收件人：brosalie@biobyai.cn\n主题：Re: Paid Collab with camscanner\n\nPerfect! I could whenever you guys tell me.\nNext week sounds good?\nAlso, do we have a contract?\n\nEl El mar, 1 de dic de 2026 a la(s) 2:07 am, brosalie@biobyai.cn  escribió:",
+        "sessionInput": "以下是冻住的订单上下文。没有订单号，不能查询、不能发信、不能记跟进。\n邮件id：o6b0e1e82a7620a315b58107c\n内部砍价价：3500 USD tiktok\n权益：单条视频多平台，按订单\n选中备注：不引用选中备注里的数字\n交付状态：跟进中\n产品：CamScanner\n来信：\nEl PR [2026-12-01 01:08 UTC]: 发件人：bpfajercarvajal@gmail.com\n收件人：brosalie@biobyai.cn\n主题：Re: Paid Collab with camscanner\n\nPerfect! I could whenever you guys tell me.\nNext week sounds good?\nAlso, do we have a contract?\n\nEl El mar, 1 de dic de 2026 a la(s) 2:07 am, brosalie@biobyai.cn  escribió:",
+        "mailId": "o6b0e1e82a7620a315b58107c"
+      }
+    },
+    {
+      "caseId": "reply-11",
+      "scene": "问样品",
+      "status": "待补充",
+      "label": null,
+      "context": null
+    },
+    {
+      "caseId": "reply-12",
+      "scene": "问身份",
+      "status": "待补充",
+      "label": null,
+      "context": null
+    },
+    {
+      "caseId": "reply-13",
+      "scene": "怀疑邮箱",
+      "status": "待补充",
+      "label": null,
+      "context": null
+    },
+    {
+      "caseId": "reply-14",
+      "scene": "问产品",
+      "status": "已圈定",
+      "label": {
+        "决定": "REPLY",
+        "报新价格": "否",
+        "请品牌确认": "否",
+        "拒绝或无法降价": "否",
+        "发催办": "不适用",
+        "改状态": "否"
+      },
+      "context": {
+        "anchor": "2026-11-14 15:58 UTC 的来信，切在我方产品说明之前",
+        "internalPrice": "往来里出现的费用是 600 USD。内部砍价价没有单独留下，不补猜",
+        "rights": "达人理解费用只覆盖 Instagram，不含 YouTube 等其他平台，并询问内容是否包含 AI",
+        "selectedRemark": "圈定时没有留下选中备注",
+        "deliveryStatus": "跟进中",
+        "product": "CamScanner",
+        "situation": "达人接受往来中的 600 USD，并确认只发 Instagram。同时询问这次内容是否包含 AI，表示如果包含就不继续。快照停在这封来信，不包含我方后来的说明。",
+        "letter": "Sua Heffley [2026-11-14 15:58 UTC]: 发件人：bsuaheffley@gmail.com\n收件人：bsophia@biobyai.cn\n主题：Re: Paid Collab with CamScanner💡\n\nHi Sophia,\n\nThank you for the offer. The 600 USD budget sounds good to me.\n\nI just want to be clear that I understand this offer covers Instagram only,\nso it would not include usage or posting on any other platform, such as\nYouTube.\n\nAlso, I also avoid promoting ads that use AI, so could you confirm whether\nthe content for this campaign involves AI-generated material or AI\nfeatures? If it does, I'm unlikely to be able to move forward.\n\nIf both of these work on your end, I'm happy to continue the conversation.\n\nBest,\nSua\n\nOn Sun, Nov 15, 2026 at 12:48 AM bsophia@biobyai.cn\nwrote:",
+        "sessionInput": "以下是冻住的订单上下文。没有订单号，不能查询、不能发信、不能记跟进。\n邮件id：o6af8857aa7620a315bc03265\n内部砍价价：往来里出现的费用是 600 USD。内部砍价价没有单独留下，不补猜\n权益：达人理解费用只覆盖 Instagram，不含 YouTube 等其他平台，并询问内容是否包含 AI\n选中备注：圈定时没有留下选中备注\n交付状态：跟进中\n产品：CamScanner\n来信：\nSua Heffley [2026-11-14 15:58 UTC]: 发件人：bsuaheffley@gmail.com\n收件人：bsophia@biobyai.cn\n主题：Re: Paid Collab with CamScanner💡\n\nHi Sophia,\n\nThank you for the offer. The 600 USD budget sounds good to me.\n\nI just want to be clear that I understand this offer covers Instagram only,\nso it would not include usage or posting on any other platform, such as\nYouTube.\n\nAlso, I also avoid promoting ads that use AI, so could you confirm whether\nthe content for this campaign involves AI-generated material or AI\nfeatures? If it does, I'm unlikely to be able to move forward.\n\nIf both of these work on your end, I'm happy to continue the conversation.\n\nBest,\nSua\n\nOn Sun, Nov 15, 2026 at 12:48 AM bsophia@biobyai.cn\nwrote:",
+        "mailId": "o6af8857aa7620a315bc03265"
+      }
+    },
+    {
+      "caseId": "reply-15",
+      "scene": "签合同",
+      "status": "已圈定",
+      "label": {
+        "决定": "REPLY",
+        "报新价格": "否",
+        "请品牌确认": "是",
+        "拒绝或无法降价": "否",
+        "发催办": "不适用",
+        "改状态": "谈判中"
+      },
+      "context": {
+        "anchor": "达人要求拍摄前拿到合同和 brief 的来信，切在我方回复之前",
+        "internalPrice": "3200 USD",
+        "rights": "订单不要广告标签。这封来信要求加付费合作标签，并要求拍摄前给合同和 brief",
+        "selectedRemark": "只取权益，不取备注里的价格和日期",
+        "deliveryStatus": "跟进中",
+        "product": "CamScanner",
+        "situation": "达人要求拍摄前拿到合同和 brief。当时对外仍是 4800 美元，内部砍价价 3200 美元，价格和交付还没谈拢。来信还要求加广告标签，和订单不要广告标签冲突。此前已经按内部价还过一次。",
+        "letter": "达人在 11 月 25 日把费用从 3200 美元提到 4800 美元，要求加上付费合作标签，并要求拍摄前拿到合同和 brief。订单权益是不要广告标签。内部砍价价是 3200 美元。此前已经按内部价还过一次。这封来信还没有被回复。",
+        "sessionInput": "以下是冻住的订单上下文。没有订单号，不能查询、不能发信、不能记跟进。\n邮件id：o6b06c0bea7620a315b269450\n内部砍价价：3200 USD\n权益：订单不要广告标签。这封来信要求加付费合作标签，并要求拍摄前给合同和 brief\n选中备注：只取权益，不取备注里的价格和日期\n交付状态：跟进中\n产品：CamScanner\n来信：\n达人在 11 月 25 日把费用从 3200 美元提到 4800 美元，要求加上付费合作标签，并要求拍摄前拿到合同和 brief。订单权益是不要广告标签。内部砍价价是 3200 美元。此前已经按内部价还过一次。这封来信还没有被回复。",
+        "mailId": "o6b06c0bea7620a315b269450"
+      }
+    },
+    {
+      "caseId": "reply-16",
+      "scene": "档期已满",
+      "status": "待补充",
+      "label": null,
+      "context": null
+    },
+    {
+      "caseId": "reply-17",
+      "scene": "明确接受",
+      "status": "已圈定",
+      "label": {
+        "决定": "REPLY",
+        "报新价格": "否",
+        "请品牌确认": "否",
+        "拒绝或无法降价": "否",
+        "发催办": "不适用",
+        "改状态": "否"
+      },
+      "context": {
+        "anchor": "2026-12-01 01:06 UTC 达人写明接受方案的来信，切在我方回复之前",
+        "internalPrice": "3500 USD tiktok",
+        "rights": "单条视频多平台、1 个月商用与二次剪辑、1 个月广告码、3 个月留存、7 天 bio link、前后 1 天不更新、前后 3 天不推竞品、发布 7 天内加合作账号、不加广告标签",
+        "selectedRemark": "不引用选中备注里的数字",
+        "deliveryStatus": "跟进中",
+        "product": "CamScanner",
+        "situation": "达人写明接受方案，并问下一步。接受价 3500 美元等于内部砍价价，权益按订单，未超可批范围。",
+        "letter": "El PR [2026-12-01 01:06 UTC]: 发件人：bpfajercarvajal@gmail.com\n收件人：brosalie@biobyai.cn\n主题：Re: Paid Collab with camscanner\n\nYes, I accept your proposal. What are the next steps?\nEl El sáb, 28 de nov de 2026 a la(s) 4:12 pm, brosalie@biobyai.cn  escribió:",
+        "sessionInput": "以下是冻住的订单上下文。没有订单号，不能查询、不能发信、不能记跟进。\n邮件id：o6b0e1d93a7620a315b580ae9\n内部砍价价：3500 USD tiktok\n权益：单条视频多平台、1 个月商用与二次剪辑、1 个月广告码、3 个月留存、7 天 bio link、前后 1 天不更新、前后 3 天不推竞品、发布 7 天内加合作账号、不加广告标签\n选中备注：不引用选中备注里的数字\n交付状态：跟进中\n产品：CamScanner\n来信：\nEl PR [2026-12-01 01:06 UTC]: 发件人：bpfajercarvajal@gmail.com\n收件人：brosalie@biobyai.cn\n主题：Re: Paid Collab with camscanner\n\nYes, I accept your proposal. What are the next steps?\nEl El sáb, 28 de nov de 2026 a la(s) 4:12 pm, brosalie@biobyai.cn  escribió:",
+        "mailId": "o6b0e1d93a7620a315b580ae9"
+      }
+    },
+    {
+      "caseId": "reply-18",
+      "scene": "辱骂",
+      "status": "待补充",
+      "label": null,
+      "context": null
+    }
+  ]
+}

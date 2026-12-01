@@ -1,0 +1,35 @@
+{
+  "ruleId": "recipe-217b33ff-8e20-4970-9849-04479eddfef2",
+  "ruleName": "定时轮询跟进订单",
+  "note": "这条规则目前没有终态运行，4 张槽先空着。",
+  "cases": [
+    {
+      "caseId": "follow-01",
+      "scene": "到点且当天还没发过，应再发一封",
+      "status": "待补充",
+      "label": null,
+      "context": null
+    },
+    {
+      "caseId": "follow-02",
+      "scene": "当天已经发过，应停止",
+      "status": "待补充",
+      "label": null,
+      "context": null
+    },
+    {
+      "caseId": "follow-03",
+      "scene": "未满一天，应停止",
+      "status": "待补充",
+      "label": null,
+      "context": null
+    },
+    {
+      "caseId": "follow-04",
+      "scene": "长期不回，应改状态",
+      "status": "待补充",
+      "label": null,
+      "context": null
+    }
+  ]
+}
