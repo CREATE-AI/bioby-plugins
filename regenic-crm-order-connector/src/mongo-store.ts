@@ -9,6 +9,7 @@ import {
   type FindOptions,
 } from "mongodb";
 import { narrowProjectIds } from "./brands";
+import { POOL_IDLE_MS, mongoPoolSize } from "./locators";
 import { decodeDocument } from "./stored-text";
 import { bareMessageId, campaignIdsOf } from "./model";
 import type {
@@ -28,10 +29,11 @@ import type {
   ProjectStore,
 } from "./model";
 
-const clients = new Map<string, Promise<MongoClient>>();
+const clients = new Map<string, { client: Promise<MongoClient>; maxPoolSize: number }>();
+const clientGates = new Map<string, Promise<void>>();
 
-export function mongoStore(uri: string, dbName: string): DeliveryStore {
-  const db = () => openConfiguredDb(uri, dbName);
+export function mongoStore(uri: string, dbName: string, concurrency?: number): DeliveryStore {
+  const db = () => openConfiguredDb(uri, dbName, concurrency);
   let brandKey = "";
   let brandProjectIds: string[] = [];
   async function scopeFor(database: Db, brandIds: string[] | undefined) {
@@ -403,9 +405,9 @@ export function pinDatabaseUri(uri: string, dbName: string): string {
   return `${base}/${encodeURIComponent(name)}${suffix ? `?${suffix}` : ""}`;
 }
 
-async function openConfiguredDb(uri: string, dbName: string): Promise<Db> {
+async function openConfiguredDb(uri: string, dbName: string, concurrency?: number): Promise<Db> {
   const name = requireDbName(dbName);
-  const mongo = await client(pinDatabaseUri(uri, name));
+  const mongo = await client(pinDatabaseUri(uri, name), concurrency);
   const database = mongo.db(name);
   if (database.databaseName !== name) {
     throw new Error("连接器只能使用配置的数据库");
@@ -421,20 +423,46 @@ function requireDbName(dbName: string): string {
   return name;
 }
 
-async function client(uri: string): Promise<MongoClient> {
+function enqueueClient<T>(uri: string, run: () => Promise<T>): Promise<T> {
+  const previous = clientGates.get(uri) ?? Promise.resolve();
+  const result = previous.then(run, run);
+  clientGates.set(uri, result.then(() => undefined, () => undefined));
+  return result;
+}
+
+async function client(uri: string, concurrency?: number): Promise<MongoClient> {
+  return enqueueClient(uri, () => openClient(uri, concurrency));
+}
+
+async function openClient(uri: string, concurrency?: number): Promise<MongoClient> {
   const cached = clients.get(uri);
-  if (cached) {
-    return cached;
+  const wanted = concurrency == null ? undefined : mongoPoolSize(concurrency);
+  if (cached && (wanted == null || cached.maxPoolSize >= wanted)) {
+    return cached.client;
   }
+  const maxPoolSize = wanted ?? mongoPoolSize(1);
   const opening = MongoClient.connect(uri, {
     serverSelectionTimeoutMS: 8_000,
     readPreference: "secondaryPreferred",
+    maxPoolSize,
+    maxIdleTimeMS: POOL_IDLE_MS,
   });
-  clients.set(uri, opening);
+  const entry = { client: opening, maxPoolSize };
+  clients.set(uri, entry);
   try {
-    return await opening;
+    const mongo = await opening;
+    if (cached) {
+      void cached.client.then((old) => (old === mongo ? undefined : old.close())).catch(() => undefined);
+    }
+    return mongo;
   } catch (error) {
-    clients.delete(uri);
+    if (clients.get(uri) === entry) {
+      if (cached) {
+        clients.set(uri, cached);
+      } else {
+        clients.delete(uri);
+      }
+    }
     throw error;
   }
 }

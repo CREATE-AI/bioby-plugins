@@ -487,13 +487,13 @@ async function listScopedOrderHeads(
 
 async function openStore(installation: ConnectorInstallation, host: ConnectorHost) {
   const { uri, db } = await readConnection(CONNECTOR_TYPE, installation, host);
-  return mongoStore(uri, db);
+  return mongoStore(uri, db, concurrencyOf(installation));
 }
 
 export function resumeDeliveryPush(installation: ConnectorInstallation): void {
   startDeliveryPush(deliveryPushInput(installation, async () => {
     const { uri, db } = connectionFromConfig(installation.config);
-    return mongoStore(uri, db);
+    return mongoStore(uri, db, concurrencyOf(installation));
   }));
 }
 

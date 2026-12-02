@@ -33,7 +33,7 @@ const { influencerMailScope, pinDatabaseUri } = require("../dist/mongo-store");
 const { mailBelongs } = require("../dist/model");
 const { decodeDocument, decodeStoredText } = require("../dist/stored-text");
 const { compactTime } = require("../dist/time");
-const { SOURCE } = require("../dist/locators");
+const { SOURCE, mongoPoolSize } = require("../dist/locators");
 const { brandIdsOf, narrowProjectIds, pageChoices, projectIdsOf } = require("../dist/brands");
 const { orderScopeClause } = require("../dist/mongo-store");
 const { clearPushArmed, forgetPushHost, isPushRunning, markPushArmed, pushArmed, pushBatchAdvances, pushRequestAccepted, pushToken, readPushProgress, rememberPushHost, rememberPushedIds, resetPushState, runPushQueues, setPushStateDir, splitPushLanes, startDeliveryPush, stopPush, submitPushBatch } = require("../dist/push");
@@ -437,6 +437,9 @@ test("install rejects a bad Mongo URI and keeps the secret field for the host to
   assert.equal(installConfig({ sync_concurrency: 16 }).sync_concurrency, 16);
   assert.equal(installConfig({ sync_concurrency: 200 }).sync_concurrency, 200);
   assert.equal(installConfig({ sync_concurrency: 500 }).sync_concurrency, 200);
+  assert.equal(mongoPoolSize(16), 20);
+  assert.equal(mongoPoolSize(200), 204);
+  assert.equal(mongoPoolSize(500), 204);
   assert.equal(config.selection, "all");
   assert.deepEqual(config.brand_ids, []);
   assert.equal(selectionOf({}), "all");

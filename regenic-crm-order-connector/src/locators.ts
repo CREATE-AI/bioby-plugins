@@ -9,6 +9,17 @@ export const DEFAULT_REFRESH_MS = 180_000;
 export const DEFAULT_CONCURRENCY = 16;
 /** 同时往外推的订单数。表单和运行时都夹在 1 到这个数。 */
 export const MAX_CONCURRENCY = 200;
+/** 目录查询和推送共用一个连接池，池子比并发多留这几条。 */
+export const POOL_SPARE = 4;
+/** 归还后一直空闲的连接，过这一段就关掉。 */
+export const POOL_IDLE_MS = 60_000;
+
+/** 连接池上限。并发先夹到 1 到 200，再加上目录查询的余量。 */
+export function mongoPoolSize(concurrency: number): number {
+  const numeric = Number.isFinite(concurrency) ? Math.floor(concurrency) : 1;
+  const width = Math.min(MAX_CONCURRENCY, Math.max(1, numeric));
+  return width + POOL_SPARE;
+}
 export const DEFAULT_RECENT = 30;
 export const PAGE_SIZE = 20;
 /** 一张订单一次写入会话的条数。项目会话仍用 PAGE_SIZE。 */

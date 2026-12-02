@@ -251,7 +251,7 @@ GitHub Actions 里，一次运行是一条时间线。每一步有固定名字�
 | `mongo_uri` | 普通配置 | 无 | MongoDB 连接串 |
 | `mongo_db` | 普通配置 | 连接串里的库名 | 库名 |
 | `refresh_interval_ms` | 普通配置 | `180000` | 同一张订单两次检查的间隔 |
-| `sync_concurrency` | 普通配置 | `16` | 同时往外推的订单数。表单和运行时都夹在 1 到 200 |
+| `sync_concurrency` | 普通配置 | `16` | 同时往外推的订单数。表单和运行时都夹在 1 到 200。连接池上限是这个数再加 4，目录查询和推送共用。空闲连接 60 秒后关掉 |
 | `selection` | 普通配置 | 没填时按 `all` | `pick` 自己选，`recent` 按提报时间取最新，`all` 交付视图里的全部订单 |
 | `order_ids` | 普通配置 | 无 | `selection` 为 `pick` 时要同步的订单 id。表单里按达人昵称、项目名称、达人链接搜 |
 | `recent_limit` | 普通配置 | `30` | `selection` 为 `recent` 时取多少张。只含交付视图里的，按 `submitWorkflow.submitTime` 从新到旧，最多 200 |
