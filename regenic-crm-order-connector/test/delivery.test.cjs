@@ -690,11 +690,14 @@ test("an order that left the delivery view writes one end step and can be marked
     now: "2026-11-06T10:00:00.000Z",
   });
   assert.equal(advanced.wroteEnd, true);
-  assert.equal(advanced.records.length, 1);
+  assert.equal(advanced.records.length, 2);
   assert.match(advanced.records[0].external_id, /^a:end-NOT_IN_DELIVERY_VIEW-/);
   assert.match(recordText(advanced.records[0]), /已经不在交付视图/);
   assert.equal(advanced.records[0].external_id.includes(":"), true);
   assert.equal(advanced.records[0].external_id.split(":").length, 2);
+  assert.equal(advanced.records[1].external_id, "a:current-status");
+  assert.equal(recordText(advanced.records[1]), "当前状态: 已取消");
+  assert.equal(advanced.records[1].occurred_at > advanced.records[0].occurred_at, true);
   markDeliveryEndWritten("a");
 });
 
@@ -784,6 +787,45 @@ test("abandoning a live order syncs the new log before the conversation ends", a
     now: "2026-11-06T13:00:00.000Z",
   });
   assert.equal(quiet.records.some((record) => record.external_id === "a:log-log-abandon"), false);
+  assert.equal(quiet.records.some((record) => record.external_id === "a:current-status"), false);
+});
+
+test("every delivery order ends with the current status", async () => {
+  const following = await runUntilLive(order({ status: "FOLLOWING", updatedTime: "2026-11-06T09:00:00.000Z" }));
+  const current = following.records.filter((record) => record.external_id === "a:current-status");
+  assert.equal(current.length, 1);
+  assert.equal(recordText(current[0]), "当前状态: 跟进中");
+  const latestOther = following.records
+    .filter((record) => record.external_id !== "a:current-status")
+    .reduce((max, record) => (record.occurred_at > max ? record.occurred_at : max), "");
+  assert.equal(current[0].occurred_at > latestOther, true);
+
+  const store = emptyStore({
+    mails: [{
+      id: "m1",
+      folder: "INBOX",
+      sentDate: "2026-11-06T11:00:00.000Z",
+      updatedTime: "2026-11-06T11:00:00.000Z",
+      matchedInfluencerId: "inf",
+      projectFieldId: "a",
+      subject: "hi",
+      bodyText: "hello",
+    }],
+  });
+  const again = await advanceDelivery({
+    orderId: "a",
+    order: order({ status: "BARGAINING", updatedTime: "2026-11-06T11:30:00.000Z" }),
+    project: project(),
+    store,
+    cursor: following.cursor,
+    pageSize: 20,
+    now: "2026-11-06T12:00:00.000Z",
+  });
+  const status = again.records.find((record) => record.external_id === "a:current-status");
+  assert.equal(recordText(status), "当前状态: 砍价中");
+  const mail = again.records.find((record) => record.external_id === "a:mail-m1");
+  assert.equal(Boolean(mail), true);
+  assert.equal(status.occurred_at > mail.occurred_at, true);
 });
 
 test("abandoning without a status log writes the status line before ending", async () => {

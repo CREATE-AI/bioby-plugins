@@ -14,6 +14,8 @@ export interface StepDraft {
   /** 会话里显示的名字。kind 用 system 时界面会把正文折起来，所以人名不要用 system。 */
   speaker: string;
   tombstone?: boolean;
+  /** 不进正文。变了才会让同一条消息改写并换发生时间。 */
+  meta?: string;
 }
 
 export function stepRecord(input: {
@@ -43,6 +45,12 @@ export function stepRecord(input: {
     thread_id: input.orderId,
     text: input.step.tombstone ? "" : input.step.text,
   });
+  if (input.step.meta && record.content) {
+    record.content = [
+      ...record.content,
+      { role: "metadata", media_type: "application/json", text: input.step.meta },
+    ];
+  }
   return {
     ...record,
     operation: input.operation,

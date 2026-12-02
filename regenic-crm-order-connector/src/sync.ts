@@ -56,6 +56,8 @@ export interface OrderCursor {
   folded?: boolean;
   /** 已经写进会话的回款记录编号。记录被删掉时用来作废旧消息。 */
   collects?: string[];
+  /** 当前状态那条用的时间。比会话里其他消息更晚，所以它留在最后。 */
+  statusAt?: string;
 }
 
 /** 变更记录的写法版本。旧游标低于这个数时，会把 AI 内审再写一遍。 */
@@ -143,6 +145,7 @@ export async function advanceDelivery(input: {
     upgradeContextCard(order, input.project, cursor, records);
     emit(order, label, cursor, records, collectionSteps(order, cursor));
     dropEndNote(order, input.project, cursor, records, input.now);
+    placeCurrentStatus(order, input.orderId, label, cursor, records, input.now);
     return { records, cursor, hasMore: false, wroteEnd: true };
   }
   if (cursor.ended && !isEndedStatus(order.status)) {
@@ -200,6 +203,7 @@ export async function advanceDelivery(input: {
     }
     cursor.stage = NEXT_STAGE[cursor.stage];
   }
+  placeCurrentStatus(order, input.orderId, label, cursor, records, input.now);
   return {
     records,
     cursor,
@@ -406,6 +410,7 @@ function finishClosed(
     [],
     [{ suffix, at, kind: "end", text, actor: "assistant", speaker: "系统" }],
   );
+  placeCurrentStatus(order, orderId, label, cursor, records, now);
   cursor.ended = true;
   cursor.stage = "live";
   cursor.status = status;
@@ -457,7 +462,11 @@ function emit(
   const stamped = withOffsets(steps);
   for (const step of stamped) {
     const hash = shortHash(
-      step.tombstone ? `tombstone:${step.suffix}` : `${label}\n${step.actor}\n${step.speaker}\n${step.text}`,
+      step.tombstone
+        ? `tombstone:${step.suffix}`
+        : step.meta
+          ? `${label}\n${step.actor}\n${step.speaker}\n${step.text}\n${step.meta}`
+          : `${label}\n${step.actor}\n${step.speaker}\n${step.text}`,
     );
     const previous = cursor.fp[step.suffix];
     if (!step.tombstone && previous === hash) {
@@ -473,9 +482,72 @@ function emit(
     } else {
       cursor.fp[step.suffix] = hash;
     }
-    bumpWatermark(cursor, step.at);
+    if (step.suffix !== CURRENT_STATUS_SUFFIX) {
+      bumpWatermark(cursor, step.at);
+    }
   }
   return records;
+}
+
+const CURRENT_STATUS_SUFFIX = "current-status";
+
+function currentStatusText(order: OrderDoc | null): string {
+  if (!order || order.isDeleted) {
+    return "当前状态: 已删除";
+  }
+  return `当前状态: ${statusLabel(order.status)}`;
+}
+
+/** 每张订单固定一条。正文只写当前状态，时间排在已有消息后面。 */
+function placeCurrentStatus(
+  order: OrderDoc | null,
+  orderId: string,
+  label: string,
+  cursor: OrderCursor,
+  records: IngestRecord[],
+  now: string,
+): void {
+  const latest = laterThan([
+    ...records
+      .filter((record) => !record.external_id.endsWith(`:${CURRENT_STATUS_SUFFIX}`))
+      .map((record) => record.occurred_at),
+    cursor.watermark ?? undefined,
+    order?.updatedTime,
+    order?.createdTime,
+  ]);
+  const after = latest ? plusOneMs(latest) : now;
+  const at = cursor.statusAt && cursor.statusAt >= after ? cursor.statusAt : after;
+  emit({ id: order?.id ?? orderId }, label, cursor, records, [{
+    suffix: CURRENT_STATUS_SUFFIX,
+    at,
+    kind: "status",
+    actor: "assistant",
+    speaker: "状态",
+    text: currentStatusText(order),
+    meta: at,
+  }]);
+  cursor.statusAt = at;
+}
+
+function laterThan(values: Array<string | undefined>): string | undefined {
+  let latest: string | undefined;
+  for (const value of values) {
+    if (!value) {
+      continue;
+    }
+    if (!latest || value > latest) {
+      latest = value;
+    }
+  }
+  return latest;
+}
+
+function plusOneMs(value: string): string {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return value;
+  }
+  return new Date(parsed.getTime() + 1).toISOString();
 }
 
 function tailSteps(
