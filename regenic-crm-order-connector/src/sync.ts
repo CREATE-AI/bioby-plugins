@@ -1012,15 +1012,28 @@ function noteSteps(order: OrderDoc, cursor: OrderCursor, realMail: boolean): Ste
   }
   for (const [key, suffix] of Object.entries(cursor.follows)) {
     if (!seen.has(key) && cursor.fp[suffix]) {
+      const at = instantFromNoteSuffix(suffix) || order.updatedTime || new Date(0).toISOString();
       steps.push({
         suffix,
-        at: instantFromNoteSuffix(suffix) || order.updatedTime || new Date(0).toISOString(),
+        at,
         kind: "note",
         actor: "assistant",
         speaker: "跟进",
         text: "",
         tombstone: true,
       });
+      const shifted = legacySuffixFromCorrected(suffix);
+      if (shifted && shifted !== suffix && cursor.fp[shifted]) {
+        steps.push({
+          suffix: shifted,
+          at,
+          kind: "note",
+          actor: "assistant",
+          speaker: "跟进",
+          text: "",
+          tombstone: true,
+        });
+      }
       delete cursor.follows[key];
     }
   }
@@ -1125,6 +1138,20 @@ function legacyClockSuffix(at: string, who: string, text: string): string | unde
     return undefined;
   }
   return noteSuffix(new Date(parsed.getTime() + LEGACY_CLOCK_SHIFT_MS).toISOString(), who, text);
+}
+
+function legacySuffixFromCorrected(suffix: string): string | undefined {
+  const matched = suffix.match(/^note-(\d{17})-(.+)-([0-9a-f]{12})$/);
+  const instant = instantFromNoteSuffix(suffix);
+  if (!matched || !instant) {
+    return undefined;
+  }
+  const parsed = new Date(instant);
+  if (Number.isNaN(parsed.getTime())) {
+    return undefined;
+  }
+  const shifted = new Date(parsed.getTime() + LEGACY_CLOCK_SHIFT_MS).toISOString();
+  return `note-${compactTime(shifted)}-${matched[2]}-${matched[3]}`;
 }
 
 function instantFromNoteSuffix(suffix: string): string | undefined {

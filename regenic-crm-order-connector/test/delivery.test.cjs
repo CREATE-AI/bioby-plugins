@@ -1181,8 +1181,10 @@ test("a follow note imported 8 hours late is rewritten onto the follow time", as
     now: "2026-12-03T06:00:00.000Z",
   });
   const tombstones = removed.records.filter((record) => record.operation === "tombstone" && record.external_id.includes(":note-20261112060211"));
+  const legacy = removed.records.filter((record) => record.operation === "tombstone" && record.external_id.includes(":note-20261112140211"));
   assert.equal(tombstones.length, 3);
-  for (const record of tombstones) {
+  assert.equal(legacy.length, 3);
+  for (const record of [...tombstones, ...legacy]) {
     assert.equal(record.occurred_at.startsWith("2026-11-12T06:02:11"), true);
   }
 });
