@@ -959,6 +959,36 @@ test("a changed follow-up tombs the old step, and a real mail removes the auto n
   assert.equal(second.records.some((record) => record.operation === "tombstone" && record.external_id === note.external_id), true);
   assert.equal(second.records.some((record) => record.operation === "create" && record.external_id.includes(":note-")), true);
 
+  const kept = await runUntilLive(order({
+    follows: [{ followTime: "2026-11-06T08:00:00.000Z", followerName: "运营", followContent: "先问档期" }],
+  }), project());
+  const repaired = await advanceDelivery({
+    orderId: "a",
+    order: order({
+      follows: [{ followTime: "2026-11-06T08:00:00.000Z", followerName: "运营", followContent: "先问档期" }],
+    }),
+    project: project(),
+    store: emptyStore(),
+    cursor: kept.cursor,
+    pageSize: 20,
+    now: "2026-11-06T11:00:00.000Z",
+  });
+  assert.equal(repaired.records.some((record) => record.operation === "revise" && record.external_id.includes("20261106160000000")), true);
+  const edited = await advanceDelivery({
+    orderId: "a",
+    order: order({
+      follows: [{ followTime: "2026-11-06T08:00:00.000Z", followerName: "运营", followContent: "先问档期，改过" }],
+    }),
+    project: project(),
+    store: emptyStore(),
+    cursor: kept.cursor,
+    pageSize: 20,
+    now: "2026-11-06T12:00:00.000Z",
+  });
+  const withdrawn = edited.records.filter((record) => record.operation === "tombstone" && record.external_id.includes(":note-"));
+  assert.equal(withdrawn.some((record) => record.external_id.includes("20261106080000000")), true);
+  assert.equal(withdrawn.some((record) => record.external_id.includes("20261106160000000")), true);
+
   const auto = await runUntilLive(order({
     follows: [{ followTime: "2026-11-06T08:00:00.000Z", followerName: "系统", followContent: "发送跟进邮件：你好" }],
   }), project());

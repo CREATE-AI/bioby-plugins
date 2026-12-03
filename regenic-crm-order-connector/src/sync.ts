@@ -979,6 +979,10 @@ function noteSteps(order: OrderDoc, cursor: OrderCursor, realMail: boolean): Ste
         const previous = cursor.follows[key];
         if (previous && previous !== suffix && cursor.fp[previous]) {
           steps.push({ suffix: previous, at: piece.at, kind: "note", actor: "assistant", speaker, text: "", tombstone: true });
+          const shiftedPrevious = legacySuffixFromCorrected(previous);
+          if (shiftedPrevious && shiftedPrevious !== previous && cursor.fp[shiftedPrevious]) {
+            steps.push({ suffix: shiftedPrevious, at: piece.at, kind: "note", actor: "assistant", speaker, text: "", tombstone: true });
+          }
         }
         cursor.follows[key] = suffix;
         const shifted = legacyClockSuffix(piece.at, who, piece.text);
