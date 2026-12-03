@@ -475,7 +475,7 @@ function emit(
     if (step.tombstone && !previous) {
       continue;
     }
-    const operation = step.tombstone ? "tombstone" : previous ? "revise" : "create";
+    const operation = step.tombstone ? "tombstone" : step.revise || previous ? "revise" : "create";
     records.push(stepRecord({ orderId: order.id, label, step, occurredAt: step.occurredAt, operation }));
     if (step.tombstone) {
       delete cursor.fp[step.suffix];
@@ -970,7 +970,7 @@ function noteSteps(order: OrderDoc, cursor: OrderCursor, realMail: boolean): Ste
       const hash = shortHash(piece.text);
       const suffix = auto
         ? `note-auto-${shortHash(content)}`
-        : `note-${compactTime(piece.at)}-${who}-${hash}`;
+        : noteSuffix(piece.at, who, piece.text);
       const key = auto || pieces.length === 1
         ? (auto ? suffix : `${compactTime(at)}-${who}`)
         : `${compactTime(piece.at)}-${who}-${hash}`;
@@ -981,6 +981,19 @@ function noteSteps(order: OrderDoc, cursor: OrderCursor, realMail: boolean): Ste
           steps.push({ suffix: previous, at: piece.at, kind: "note", actor: "assistant", speaker, text: "", tombstone: true });
         }
         cursor.follows[key] = suffix;
+        const shifted = legacyClockSuffix(piece.at, who, piece.text);
+        if (shifted && shifted !== suffix && cursor.fp[suffix]) {
+          steps.push({
+            suffix: shifted,
+            at: piece.at,
+            kind: "note",
+            actor: "assistant",
+            speaker,
+            text: piece.text,
+            meta: piece.at,
+            revise: true,
+          });
+        }
       } else if (!realMail && !cursor.auto.includes(suffix)) {
         cursor.auto.push(suffix);
       }
@@ -1001,7 +1014,7 @@ function noteSteps(order: OrderDoc, cursor: OrderCursor, realMail: boolean): Ste
     if (!seen.has(key) && cursor.fp[suffix]) {
       steps.push({
         suffix,
-        at: order.updatedTime || new Date(0).toISOString(),
+        at: instantFromNoteSuffix(suffix) || order.updatedTime || new Date(0).toISOString(),
         kind: "note",
         actor: "assistant",
         speaker: "跟进",
@@ -1097,6 +1110,32 @@ function readableMailBody(mail: MailDoc): string {
     return html;
   }
   return plain || html;
+}
+
+const LEGACY_CLOCK_SHIFT_MS = 8 * 60 * 60 * 1000;
+
+function noteSuffix(at: string, who: string, text: string): string {
+  return `note-${compactTime(at)}-${who}-${shortHash(text)}`;
+}
+
+/** 旧导入把跟进瞬间加了 8 小时再写进编号。同一条正文沿用那个编号改时间，不再另开一条。 */
+function legacyClockSuffix(at: string, who: string, text: string): string | undefined {
+  const parsed = new Date(at);
+  if (Number.isNaN(parsed.getTime())) {
+    return undefined;
+  }
+  return noteSuffix(new Date(parsed.getTime() + LEGACY_CLOCK_SHIFT_MS).toISOString(), who, text);
+}
+
+function instantFromNoteSuffix(suffix: string): string | undefined {
+  const matched = suffix.match(/^note-(\d{17})-/);
+  if (!matched) {
+    return undefined;
+  }
+  const digits = matched[1];
+  const iso = `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}T${digits.slice(8, 10)}:${digits.slice(10, 12)}:${digits.slice(12, 14)}.${digits.slice(14)}Z`;
+  const parsed = new Date(iso);
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString();
 }
 
 function followPieces(follow: FollowDoc): Array<{ at: string; text: string }> {
