@@ -87,7 +87,7 @@ export REGENIC_EXTENSION_DIR="$HOME/Documents/git/bioby-plugins"
 - 只监听 `127.0.0.1` 上分配的 `PORT`，所有页面和接口都校验 `X-Regenic-Page-Secret`。
 - 只用 `REGENIC_EXTENSION_TOKEN` 读变更流，不调用其他内核接口。
 - 分析库和配置都放在 `REGENIC_EXTENSION_DATA_DIR`。
-- `GET /health` 在分析库可用后返回 200。首次建库期间也返回 200，页面显示进度。
+- `GET /health` 同样校验页面凭据。分析库可用后返回 200。首次建库期间也返回 200，页面显示进度。
 
 本包不依赖 Regenic 的任何源码包。协议里的类型由本包按协议文档自行声明，或引用 Regenic 发布的协议类型包。
 
@@ -98,7 +98,7 @@ export REGENIC_EXTENSION_DIR="$HOME/Documents/git/bioby-plugins"
 | 能力 | 本包怎么用 |
 | --- | --- |
 | 变更流 `kinds` | 启动时读取字段说明，确认 `direction`、`record_class` 等字段存在。缺少时对应报表不显示，并在页面说明原因 |
-| 变更流 `snapshot` | 首次启用、纪元变化或收到 `rebuild_required` 时，丢掉分析库，从快照重建 |
+| 变更流 `snapshot` | 首次启用、纪元变化或收到 `rebuild_required` 时，丢掉分析库，用 `cursor` 翻完快照，再从该快照的 `next` 续读 |
 | 变更流续读与 `wait` | 平时用长轮询追流，读到的 `next` 与 `epoch` 存在分析库里 |
 | 扩展页面 | 「统计」导航，报表和下钻都在这一页 |
 | 摘要位置 `recipe` | 链路页的运行次数和失败率 |
@@ -147,7 +147,7 @@ export REGENIC_EXTENSION_DIR="$HOME/Documents/git/bioby-plugins"
 
 ### 7.1 首版报表
 
-两张固定报表。自动化效果可筛时间范围、时区、渠道、链路。会话响应可筛时间范围、时区、渠道。会话上没有链路，首版不按链路筛选。
+两张固定报表。渠道是会话的 `source`。自动化效果里，运行经工单的 `thread_id` 找到会话，再按该会话的渠道筛选；此外可筛时间范围、时区、链路。会话响应可筛时间范围、时区、渠道，直接用会话的 `source`。会话上没有链路，首版不按链路筛选。
 
 **自动化效果**（数据：`work_runs`、`work_run_states`）
 
@@ -155,7 +155,7 @@ export REGENIC_EXTENSION_DIR="$HOME/Documents/git/bioby-plugins"
 | --- | --- |
 | 运行次数 | 时间范围内创建的运行数，可按链路、执行器、触发方式拆分 |
 | 失败率 | 终态为失败的运行 ÷ 已进入终态的运行。还在运行的不计入分母 |
-| 每日趋势 | 按天统计运行次数和失败次数。启用或重建之前已经结束的运行，日期用近似的 `ended_at`，图上标明 |
+| 每日趋势 | 按 `created_at` 分到每一天，统计运行次数和失败次数，与上面的运行次数是同一批 |
 
 **会话响应**（数据：`conversations`、`messages`）
 
@@ -230,7 +230,7 @@ export REGENIC_EXTENSION_DIR="$HOME/Documents/git/bioby-plugins"
 2. 设置扩展目录后，桌面端启动本包；首次启用自动建库，建好后两张报表有数，任一数字可以下钻，并能打开会话、消息或运行。
 3. 删除一条消息后，下一次追流把它从统计里去掉：入站数减一；如果它是会话的第一条入站，该会话的首次响应会重算。
 4. 运行状态变化后，`work_run_states` 多一行，失败率随之更新。
-5. 删除分析库文件后重启，本包从快照重建。运行次数、失败率与删除前一致。已经结束的运行用 `updated_at` 近似结束时刻，每日趋势在这个近似范围内一致，页面标明哪些日期是近似的。
+5. 删除分析库文件后重启，本包从快照重建。运行次数、失败率和每日趋势与删除前一致。已经结束的运行用 `updated_at` 记下近似的 `ended_at`，首版图表不用它。
 6. 内核换库或清库后，本包发现纪元变化并重建，不会把两份库的数据混在一起。
 7. 杀掉本包进程，Regenic 的工作台、连接器和自动化不受影响；桌面端自动重启本包，入口恢复。
 8. 不带页面凭据直接访问本包端口，所有页面和接口都拒绝。
