@@ -119,25 +119,27 @@ export REGENIC_EXTENSION_DIR="$HOME/Documents/git/bioby-plugins"
 
 | 表 | 一行是 | 写入时算好的字段 |
 | --- | --- | --- |
-| `messages` | 一条对话消息（`record_class` 为对话消息，未删除） | — |
+| `messages` | 一条对话消息（`record_class` 为 `utterance`，未删除） | — |
 | `conversations` | 一个会话 | `first_inbound_at`、`first_response_at`、`first_response_ms`、`last_direction`、`is_unreplied` |
 | `work_items` | 一张工单 | — |
-| `work_runs` | 一次运行的当前状态 | `ended_at`（进入终态的时刻） |
+| `work_runs` | 一次运行的当前状态 | `ended_at`（进入终态的时刻）、`ended_at_approximate` |
 | `work_run_states` | 一次运行的一次状态变化 | 进入该状态的时刻 |
 | `deliveries` | 一次投递的当前状态 | — |
 
 物化规则：
 
+- **取值：** 方向用协议线值，`inbound` 是入站，`outbound` 是出站。只保存 `record_class` 为 `utterance` 的消息。`task`、`status`、`prompt` 不进入 `messages`。
 - **首次响应：** 会话的第一条入站消息时刻，记为 `first_inbound_at`。它之后的第一条出站消息时刻，记为 `first_response_at`。两者相减得 `first_response_ms`。最早的入站被删除时，按剩下的消息重算这个会话。
-- **未回复：** `last_direction` 是该会话最后一条对话消息的方向。最后一条为入站时，`is_unreplied` 为真。
-- **状态历史：** 运行每变一次状态，在 `work_run_states` 追加一行。「某时刻是什么状态」从这张表回答。
+- **未回复：** `last_direction` 是该会话最后一条对话消息的方向。最后一条为 `inbound` 时，`is_unreplied` 为真。
+- **状态历史：** 运行每变一次状态，在 `work_run_states` 追加一行。「某时刻是什么状态」从这张表回答。追流过程中进入终态的时刻是真实的。快照里已经结束的运行没有这次变化，用 `updated_at` 作为 `ended_at`，并把 `ended_at_approximate` 标为真。
+- **终态：** `completed`、`failed`、`cancelled` 是终态。`failed` 算失败。`running`、`waiting_human` 不是终态，不进入失败率的分母。不认识的状态值算「其他」：既不是失败，也不进入分母。
 - **基线类字段**（如 `over_baseline`）在运行进入终态时计算并写下，之后不重算，历史区间不会因为新数据改写。首版不提供，见第 7.4 节。
 
 数据从变更流开始记录的那一刻起才完整。快照只能给出当前状态，状态历史从首次启用开始积累。页面上标明「状态历史从某日起记录」。
 
 ### 6.3 新鲜度
 
-页面显示「数据截至」，取分析库最后应用的那条变更的 `at`。变更通常在几秒内送达。页面提供手动刷新；后台长轮询追流，不需要页面轮询。
+页面显示「数据截至」，取最后一次追到最新（`has_more` 为假）的时刻。一段时间没有新变更时，这个时刻仍会随每次追到最新而更新，不会停在几小时前的最后一条变更上。页面提供手动刷新；后台长轮询追流，不需要页面轮询。
 
 ---
 
@@ -145,7 +147,7 @@ export REGENIC_EXTENSION_DIR="$HOME/Documents/git/bioby-plugins"
 
 ### 7.1 首版报表
 
-两张固定报表。筛选只有：时间范围、时区、渠道、链路。
+两张固定报表。自动化效果可筛时间范围、时区、渠道、链路。会话响应可筛时间范围、时区、渠道。会话上没有链路，首版不按链路筛选。
 
 **自动化效果**（数据：`work_runs`、`work_run_states`）
 
@@ -153,7 +155,7 @@ export REGENIC_EXTENSION_DIR="$HOME/Documents/git/bioby-plugins"
 | --- | --- |
 | 运行次数 | 时间范围内创建的运行数，可按链路、执行器、触发方式拆分 |
 | 失败率 | 终态为失败的运行 ÷ 已进入终态的运行。还在运行的不计入分母 |
-| 每日趋势 | 按天统计运行次数和失败次数 |
+| 每日趋势 | 按天统计运行次数和失败次数。启用或重建之前已经结束的运行，日期用近似的 `ended_at`，图上标明 |
 
 **会话响应**（数据：`conversations`、`messages`）
 
@@ -228,7 +230,7 @@ export REGENIC_EXTENSION_DIR="$HOME/Documents/git/bioby-plugins"
 2. 设置扩展目录后，桌面端启动本包；首次启用自动建库，建好后两张报表有数，任一数字可以下钻，并能打开会话、消息或运行。
 3. 删除一条消息后，下一次追流把它从统计里去掉：入站数减一；如果它是会话的第一条入站，该会话的首次响应会重算。
 4. 运行状态变化后，`work_run_states` 多一行，失败率随之更新。
-5. 删除分析库文件后重启，本包从快照重建，报表数字与删除前一致（状态历史从重建时刻起重新积累）。
+5. 删除分析库文件后重启，本包从快照重建。运行次数、失败率与删除前一致。已经结束的运行用 `updated_at` 近似结束时刻，每日趋势在这个近似范围内一致，页面标明哪些日期是近似的。
 6. 内核换库或清库后，本包发现纪元变化并重建，不会把两份库的数据混在一起。
 7. 杀掉本包进程，Regenic 的工作台、连接器和自动化不受影响；桌面端自动重启本包，入口恢复。
 8. 不带页面凭据直接访问本包端口，所有页面和接口都拒绝。
@@ -238,7 +240,7 @@ export REGENIC_EXTENSION_DIR="$HOME/Documents/git/bioby-plugins"
 
 ## 11. 待定
 
-1. 变更流保留多久，以及本包长期停用后回来时，是否一律走快照重建。由协议决定。
+1. 变更流默认保留 30 天，`kinds` 返回 `oldest_at`。早于保留范围时本包收到 `rebuild_required`，走快照重建。
 2. 组织阶段变更流如何按用户可见范围过滤，分析库是否按用户分库。
 3. 同步到飞书多维表格时，哪些字段可以出库。会话名、对方姓名是否默认不同步。
 4. 自建看板编辑器的开工条件：例如第 3 阶段之后，有多少用户真的在多维表格里自己搭图。
