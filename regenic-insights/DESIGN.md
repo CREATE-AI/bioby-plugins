@@ -129,7 +129,7 @@ export REGENIC_EXTENSION_DIR="$HOME/Documents/git/bioby-plugins"
 物化规则：
 
 - **取值：** 方向用协议线值，`inbound` 是入站，`outbound` 是出站。只保存 `record_class` 为 `utterance` 的消息。`task`、`status`、`prompt` 不进入 `messages`。
-- **首次响应：** 会话的第一条入站消息时刻，记为 `first_inbound_at`。它之后的第一条出站消息时刻，记为 `first_response_at`。两者相减得 `first_response_ms`。最早的入站被删除时，按剩下的消息重算这个会话。
+- **首次响应：** 会话里 `occurred_at` 最早的入站消息，其 `occurred_at` 记为 `first_inbound_at`。它之后 `occurred_at` 最早的出站消息，其 `occurred_at` 记为 `first_response_at`。两者相减得 `first_response_ms`。不用变更上的 `at`。最早的入站被删除时，按剩下的消息重算这个会话。
 - **未回复：** `last_direction` 是该会话最后一条对话消息的方向。最后一条为 `inbound` 时，`is_unreplied` 为真。
 - **状态历史：** 运行每变一次状态，在 `work_run_states` 追加一行。「某时刻是什么状态」从这张表回答。追流过程中进入终态的时刻是真实的。快照里已经结束的运行没有这次变化，用 `updated_at` 作为 `ended_at`，并把 `ended_at_approximate` 标为真。
 - **终态：** `completed`、`failed`、`cancelled` 是终态。`failed` 算失败。`running`、`waiting_human` 不是终态，不进入失败率的分母。不认识的状态值算「其他」：既不是失败，也不进入分母。
@@ -139,7 +139,7 @@ export REGENIC_EXTENSION_DIR="$HOME/Documents/git/bioby-plugins"
 
 ### 6.3 新鲜度
 
-页面显示「数据截至」，取最后一次追到最新（`has_more` 为假）的时刻。一段时间没有新变更时，这个时刻仍会随每次追到最新而更新，不会停在几小时前的最后一条变更上。页面提供手动刷新；后台长轮询追流，不需要页面轮询。
+页面显示「数据截至」，取续读接口最后一次追到最新（`has_more` 为假）的时刻，不看快照页的 `has_more`。一段时间没有新变更时，这个时刻仍会随每次追到最新而更新，不会停在几小时前的最后一条变更上。页面提供手动刷新；后台长轮询追流，不需要页面轮询。
 
 ---
 
@@ -154,7 +154,7 @@ export REGENIC_EXTENSION_DIR="$HOME/Documents/git/bioby-plugins"
 | 指标 | 口径 |
 | --- | --- |
 | 运行次数 | 时间范围内创建的运行数，可按链路、执行器、触发方式拆分 |
-| 失败率 | 终态为失败的运行 ÷ 已进入终态的运行。还在运行的不计入分母 |
+| 失败率 | 与运行次数同一批：按 `created_at` 落入时间范围，再只留已进入终态的运行。其中终态为失败的 ÷ 已进入终态的。还在运行的不计入分母 |
 | 每日趋势 | 按 `created_at` 分到每一天，统计运行次数和失败次数，与上面的运行次数是同一批 |
 
 **会话响应**（数据：`conversations`、`messages`）
@@ -164,7 +164,7 @@ export REGENIC_EXTENSION_DIR="$HOME/Documents/git/bioby-plugins"
 | 首次响应时长 | `first_inbound_at` 落在时间范围内的会话，`first_response_ms` 的中位数与 P90。没有回复的会话不计入，单独显示数量 |
 | 未回复会话 | 当前 `is_unreplied` 为真的会话数，及等待最久的会话排行 |
 | 首次响应排行 | 按渠道、按会话排序 |
-| 每日入站 | 按天统计入站对话消息数 |
+| 每日入站 | 按消息的 `occurred_at` 分到每一天，统计入站对话消息数 |
 
 口径规则：
 
