@@ -14,6 +14,8 @@ export interface StepDraft {
   /** 会话里显示的名字。kind 用 system 时界面会把正文折起来，所以人名不要用 system。 */
   speaker: string;
   tombstone?: boolean;
+  /** 这条编号已经在会话里，哪怕游标里没有指纹也按改写提交。 */
+  revise?: boolean;
   /** 不进正文。变了才会让同一条消息改写并换发生时间。 */
   meta?: string;
 }

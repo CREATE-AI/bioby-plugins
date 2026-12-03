@@ -959,6 +959,36 @@ test("a changed follow-up tombs the old step, and a real mail removes the auto n
   assert.equal(second.records.some((record) => record.operation === "tombstone" && record.external_id === note.external_id), true);
   assert.equal(second.records.some((record) => record.operation === "create" && record.external_id.includes(":note-")), true);
 
+  const kept = await runUntilLive(order({
+    follows: [{ followTime: "2026-11-06T08:00:00.000Z", followerName: "运营", followContent: "先问档期" }],
+  }), project());
+  const repaired = await advanceDelivery({
+    orderId: "a",
+    order: order({
+      follows: [{ followTime: "2026-11-06T08:00:00.000Z", followerName: "运营", followContent: "先问档期" }],
+    }),
+    project: project(),
+    store: emptyStore(),
+    cursor: kept.cursor,
+    pageSize: 20,
+    now: "2026-11-06T11:00:00.000Z",
+  });
+  assert.equal(repaired.records.some((record) => record.operation === "revise" && record.external_id.includes("20261106160000000")), true);
+  const edited = await advanceDelivery({
+    orderId: "a",
+    order: order({
+      follows: [{ followTime: "2026-11-06T08:00:00.000Z", followerName: "运营", followContent: "先问档期，改过" }],
+    }),
+    project: project(),
+    store: emptyStore(),
+    cursor: kept.cursor,
+    pageSize: 20,
+    now: "2026-11-06T12:00:00.000Z",
+  });
+  const withdrawn = edited.records.filter((record) => record.operation === "tombstone" && record.external_id.includes(":note-"));
+  assert.equal(withdrawn.some((record) => record.external_id.includes("20261106080000000")), true);
+  assert.equal(withdrawn.some((record) => record.external_id.includes("20261106160000000")), true);
+
   const auto = await runUntilLive(order({
     follows: [{ followTime: "2026-11-06T08:00:00.000Z", followerName: "系统", followContent: "发送跟进邮件：你好" }],
   }), project());
@@ -1106,7 +1136,7 @@ test("a multi-line follow-up becomes one message per line", async () => {
       followContent: "3.4达人回复3天内给草稿\n2.28客户说删除一个小点可以拍摄",
     }],
   }), project());
-  const notes = diary.records.filter((record) => record.external_id.includes(":note-") && record.operation !== "tombstone");
+  const notes = diary.records.filter((record) => record.external_id.includes(":note-") && record.operation === "create");
   assert.equal(notes.length, 2);
   assert.equal(recordSpeaker(notes[0]), "罗瑶");
   assert.match(recordText(notes.find((record) => recordText(record).startsWith("3.4"))), /3天内给草稿/);
@@ -1115,9 +1145,78 @@ test("a multi-line follow-up becomes one message per line", async () => {
   const one = await runUntilLive(order({
     follows: [{ followTime: "2026-11-06T08:00:00.000Z", followerName: "运营", followContent: "只有一句" }],
   }), project());
-  const single = one.records.filter((record) => record.external_id.includes(":note-") && record.operation !== "tombstone");
+  const single = one.records.filter((record) => record.external_id.includes(":note-") && record.operation === "create");
   assert.equal(single.length, 1);
   assert.match(recordText(single[0]), /只有一句/);
+});
+
+test("a follow note imported 8 hours late is rewritten onto the follow time", async () => {
+  const followTime = "2026-11-12T06:02:11.298Z";
+  const synced = await runUntilLive(order({
+    updatedTime: "2026-12-02T00:48:03.000Z",
+    follows: [{
+      followTime,
+      followerName: "交付引擎",
+      followContent: "已发送人工提醒\n达人回邮：确定合作\n摘录：Yes, I accept!",
+    }],
+  }), project());
+  const repairedPass = await advanceDelivery({
+    orderId: "a",
+    order: order({
+      updatedTime: "2026-12-02T00:48:03.000Z",
+      follows: [{
+        followTime,
+        followerName: "交付引擎",
+        followContent: "已发送人工提醒\n达人回邮：确定合作\n摘录：Yes, I accept!",
+      }],
+    }),
+    project: project(),
+    store: emptyStore(),
+    cursor: synced.cursor,
+    pageSize: 20,
+    now: "2026-12-03T06:00:00.000Z",
+  });
+  const repaired = repairedPass.records.filter((record) => record.operation === "revise" && record.external_id.includes(":note-"));
+  assert.equal(repaired.length, 3);
+  for (const record of repaired) {
+    assert.equal(record.external_id.includes("20261112140211"), true);
+    assert.equal(record.occurred_at.startsWith("2026-11-12T06:02:11"), true);
+    assert.equal(record.occurred_at.startsWith("2026-12-02"), false);
+  }
+  const again = await advanceDelivery({
+    orderId: "a",
+    order: order({
+      updatedTime: "2026-12-02T00:48:03.000Z",
+      follows: [{
+        followTime,
+        followerName: "交付引擎",
+        followContent: "已发送人工提醒\n达人回邮：确定合作\n摘录：Yes, I accept!",
+      }],
+    }),
+    project: project(),
+    store: emptyStore(),
+    cursor: synced.cursor,
+    pageSize: 20,
+    now: "2026-12-03T06:00:00.000Z",
+  });
+  assert.equal(again.records.some((record) => record.operation === "revise" && record.external_id.includes(":note-")), false);
+
+  const removed = await advanceDelivery({
+    orderId: "a",
+    order: order({ follows: [], updatedTime: "2026-12-02T00:48:03.000Z" }),
+    project: project(),
+    store: emptyStore(),
+    cursor: synced.cursor,
+    pageSize: 20,
+    now: "2026-12-03T06:00:00.000Z",
+  });
+  const tombstones = removed.records.filter((record) => record.operation === "tombstone" && record.external_id.includes(":note-20261112060211"));
+  const legacy = removed.records.filter((record) => record.operation === "tombstone" && record.external_id.includes(":note-20261112140211"));
+  assert.equal(tombstones.length, 3);
+  assert.equal(legacy.length, 3);
+  for (const record of [...tombstones, ...legacy]) {
+    assert.equal(record.occurred_at.startsWith("2026-11-12T06:02:11"), true);
+  }
 });
 
 test("stored system steps are rewritten with a readable speaker", async () => {
