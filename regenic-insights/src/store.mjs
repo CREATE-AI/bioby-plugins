@@ -168,6 +168,7 @@ function applyMessage(database, change, record) {
 
 function applyConversation(database, change, record) {
   if (change.op === "delete") {
+    database.prepare(`DELETE FROM messages WHERE thread_id = ?`).run(change.record_id);
     database.prepare(`DELETE FROM conversations WHERE thread_id = ?`).run(change.record_id);
     return;
   }

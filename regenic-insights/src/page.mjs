@@ -142,6 +142,8 @@ export function pageHtml() {
   .hits { position: absolute; inset: 0; display: flex; }
   .hits button { flex: 1; }
   .hits button:hover { background: linear-gradient(transparent, var(--hover)); }
+  .pt { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; border: 2px solid; background: var(--card); transition: transform .12s; }
+  .pt:hover { transform: scale(1.5); }
   .series-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 8px; font-size: 12px; color: var(--ink-2); }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 3px; margin-right: 6px; vertical-align: 0; }
 
@@ -638,12 +640,22 @@ function lineHtml(component, series) {
         return '<span><i class="dot" style="background:' + COLORS[index % COLORS.length] + '"></i>' + esc(line.label) + "</span>";
       }).join("") + "</div>"
     : "";
-  const hits = first.map(function (point) {
-    return '<button type="button" data-key="' + esc(point.key) + '" data-series="' + esc(series.length === 1 ? series[0].key : "") + '" title="' + esc(point.label + "：" + fmt(component.measure, point.value, point.style)) + '"></button>';
-  }).join("");
+  let hits = "";
+  if (series.length === 1) {
+    hits = '<div class="hits">' + first.map(function (point) {
+      return '<button type="button" data-key="' + esc(point.key) + '" data-series="' + esc(series[0].key) + '" title="' + esc(point.label + "：" + fmt(component.measure, point.value, point.style)) + '"></button>';
+    }).join("") + "</div>";
+  } else if (!empty) {
+    hits = series.map(function (line, index) {
+      return line.points.map(function (point, pointIndex) {
+        if (point.value == null) return "";
+        return '<button type="button" class="pt" style="left:' + xOf(pointIndex) + "%;top:" + yOf(point.value) + "%;border-color:" + COLORS[index % COLORS.length] + '" data-key="' + esc(point.key) + '" data-series="' + esc(line.key) + '" title="' + esc(line.label + " · " + point.label + "：" + fmt(component.measure, point.value, point.style)) + '"></button>';
+      }).join("");
+    }).join("");
+  }
   return legend + '<div class="chart"><div class="plot">' + gridlines() +
     (empty ? "" : '<svg class="lines" viewBox="0 0 100 100" preserveAspectRatio="none">' + shapes + "</svg>") +
-    '<div class="hits">' + hits + "</div></div>" +
+    hits + "</div>" +
     xaxis(first.map(function (point) { return point.label; })) +
     (empty ? '<div class="nodata"><span>这段时间没有数据</span></div>' : "") + "</div>";
 }
@@ -1017,8 +1029,25 @@ document.addEventListener("keydown", function (event) {
 });
 
 $("#add").onclick = function () { openDrawer(null); };
-$("#channel").onchange = function (event) { current.filter.channel = event.target.value.trim(); persist(); query(); };
-$("#recipe").onchange = function (event) { current.filter.recipe_id = event.target.value.trim(); persist(); query(); };
+let filterTimer = null;
+function bindFilter(selector, field) {
+  const node = $(selector);
+  const apply = function () {
+    clearTimeout(filterTimer);
+    const value = node.value.trim();
+    if ((current.filter[field] || "") === value) return;
+    current.filter[field] = value;
+    persist();
+    query();
+  };
+  node.oninput = function () {
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(apply, 400);
+  };
+  node.onchange = apply;
+}
+bindFilter("#channel", "channel");
+bindFilter("#recipe", "recipe_id");
 $("#new-board").onclick = async function () {
   const id = "board_" + Date.now().toString(16);
   const created = await api("/api/boards/" + encodeURIComponent(id), "PUT", {

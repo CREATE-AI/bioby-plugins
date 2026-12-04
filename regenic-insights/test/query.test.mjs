@@ -119,6 +119,21 @@ test("rejects a pie of failure rate, keeps boards outside the analytics file, an
   }
 });
 
+test("deleting a conversation drops its messages", () => {
+  const { store, root } = tempStore();
+  try {
+    store.apply(message("m1", "thread-a", "2026-12-01T01:00:00.000Z", "inbound", "1"));
+    store.apply(message("m2", "thread-b", "2026-12-01T02:00:00.000Z", "inbound", "2"));
+    store.apply({ seq: "3", kind: "conversation", op: "delete", record_id: "thread-a", at: "2026-12-01T03:00:00.000Z" });
+    const left = store.database.prepare("SELECT record_id FROM messages ORDER BY record_id").all();
+    assert.deepEqual(left.map((row) => row.record_id), ["m2"]);
+    const conversations = store.database.prepare("SELECT thread_id FROM conversations").all();
+    assert.deepEqual(conversations.map((row) => row.thread_id), ["thread-b"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 function tempStore() {
   const root = mkdtempSync(join(tmpdir(), "insights-"));
   return { root, store: openStore(join(root, "insights.sqlite")) };

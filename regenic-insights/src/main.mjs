@@ -141,6 +141,8 @@ async function follow() {
       await readForward();
     } catch (error) {
       if (error?.status === 410 || error?.code === "rebuild_required") {
+        state.rebuilding = true;
+        state.progress = "正在重建";
         store.reset();
         continue;
       }
