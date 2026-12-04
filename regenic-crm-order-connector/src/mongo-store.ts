@@ -787,6 +787,7 @@ function mapOrder(row: Document): OrderDoc {
       : stringsOf(workflow?.publishLink),
     deliveryOwner: stringOf(row.deliveryOperationsUserName) ?? stringOf(workflow?.currentFollowerName),
     selectedRemark: stringOf(workflow?.selectedRemark),
+    selectedTime: iso(workflow?.selectedTime),
     publishTime: iso(workflow?.publishTime),
     isDeleted: row.isDeleted === true,
     createdTime: iso(row.createdTime),

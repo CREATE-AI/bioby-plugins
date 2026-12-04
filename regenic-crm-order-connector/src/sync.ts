@@ -461,12 +461,15 @@ function emit(
 ): IngestRecord[] {
   const stamped = withOffsets(steps);
   for (const step of stamped) {
+    const face = step.attributes && Object.keys(step.attributes).length
+      ? `\n${JSON.stringify(step.attributes)}`
+      : "";
     const hash = shortHash(
       step.tombstone
         ? `tombstone:${step.suffix}`
         : step.meta
-          ? `${label}\n${step.actor}\n${step.speaker}\n${step.text}\n${step.meta}`
-          : `${label}\n${step.actor}\n${step.speaker}\n${step.text}`,
+          ? `${label}\n${step.actor}\n${step.speaker}\n${step.text}\n${step.meta}${face}`
+          : `${label}\n${step.actor}\n${step.speaker}\n${step.text}${face}`,
     );
     const previous = cursor.fp[step.suffix];
     if (!step.tombstone && previous === hash) {
@@ -735,7 +738,17 @@ function upgradeContextCard(
   cursor: OrderCursor,
   records: IngestRecord[],
 ): void {
-  if ((cursor.face ?? 0) >= 5) {
+  // 第 5 版只收过订单卡片，字段是后来加的。已经停在 5 的订单再写一次，交付状态这些才会进会话。
+  if ((cursor.face ?? 0) === 5) {
+    const rewrite = contextRewrite(order, project, cursor);
+    if (rewrite.length > 0) {
+      emit(order, conversationLabel(order, project), cursor, records, rewrite);
+      cursor.projectFp = shortHash(JSON.stringify(contextFingerprint(order, project)));
+    }
+    cursor.face = 6;
+    return;
+  }
+  if ((cursor.face ?? 0) >= 6) {
     return;
   }
   const steps = collapseExtraContext(order, project, cursor);
@@ -780,6 +793,7 @@ function contextCard(order: OrderDoc, project: ProjectDoc | null, at: string): S
     actor: "assistant",
     speaker: "订单",
     text: contextText(order, project),
+    attributes: orderFace(order) ?? {},
   };
 }
 
@@ -788,28 +802,14 @@ function contextRewrite(order: OrderDoc, project: ProjectDoc | null, cursor: Ord
   if (!cursor.fp.context) {
     return [];
   }
-  return [{
-    suffix: "context",
-    at: order.createdTime || order.updatedTime || new Date(0).toISOString(),
-    kind: "context",
-    actor: "assistant",
-    speaker: "订单",
-    text: contextText(order, project),
-  }];
+  return [contextCard(order, project, order.createdTime || order.updatedTime || new Date(0).toISOString())];
 }
 
 function storedFaceSteps(order: OrderDoc, project: ProjectDoc | null, cursor: OrderCursor): StepDraft[] {
   const steps: StepDraft[] = [];
   const at = order.updatedTime || order.createdTime || new Date(0).toISOString();
   if (cursor.fp.context) {
-    steps.push({
-      suffix: "context",
-      at: order.createdTime || at,
-      kind: "context",
-      actor: "assistant",
-      speaker: "订单",
-      text: contextText(order, project),
-    });
+    steps.push(contextCard(order, project, order.createdTime || at));
   }
   for (const suffix of Object.keys(cursor.fp)) {
     if (suffix.startsWith("status-")) {
@@ -926,6 +926,26 @@ function collectionText(row: CollectionDoc): string {
 function collectionDay(value: string | undefined): string {
   const matched = value?.match(/^(\d{4}-\d{2}-\d{2})/);
   return matched?.[1] ?? "";
+}
+
+function orderFace(order: OrderDoc): Record<string, string> | undefined {
+  const face: Record<string, string> = {};
+  if (order.status) face.delivery_status = statusLabel(order.status);
+  const collection = collectionRollup(order.collections);
+  if (collection) face.collection_status = collection;
+  if (order.nickname?.trim()) face.creator_name = order.nickname.trim();
+  if (order.bloggerLink?.trim()) face.creator_url = order.bloggerLink.trim();
+  const selected = collectionDay(order.selectedTime);
+  if (selected) face.selected_on = selected;
+  return Object.keys(face).length > 0 ? face : undefined;
+}
+
+function collectionRollup(rows: CollectionDoc[] | undefined): string | undefined {
+  if (!rows?.length) return undefined;
+  if (rows.some((row) => row.status === "COLLECTING")) return "回款中";
+  if (rows.some((row) => row.status === "COLLECTED")) return "已回款";
+  const label = collectionStatusLabel(rows[rows.length - 1]?.status);
+  return label === "未记录" ? undefined : label;
 }
 
 function collectionStatusLabel(status: string | undefined): string {
@@ -1389,6 +1409,7 @@ function contextFingerprint(order: OrderDoc, project: ProjectDoc | null): unknow
     publish: linkList(order.publishLinks),
     owner: order.deliveryOwner ?? "",
     published: order.publishTime ?? "",
+    ...(orderFace(order) ? { face: orderFace(order) } : {}),
     // 空的项不放键。否则已同步过、这几项都没填的订单，会因为多了空键全部再写一条订单消息。
     ...(terms.remark ? { remark: terms.remark } : {}),
     ...(terms.bargain ? { bargain: terms.bargain } : {}),

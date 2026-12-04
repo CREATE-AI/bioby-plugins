@@ -18,6 +18,8 @@ export interface StepDraft {
   revise?: boolean;
   /** 不进正文。变了才会让同一条消息改写并换发生时间。 */
   meta?: string;
+  /** 写到会话上的字符串表。只放在会刷新这张表的那一步。 */
+  attributes?: Record<string, string>;
 }
 
 export function stepRecord(input: {
@@ -46,6 +48,7 @@ export function stepRecord(input: {
     type: "message",
     thread_id: input.orderId,
     text: input.step.tombstone ? "" : input.step.text,
+    ...(input.step.attributes ? { conversation_attributes: input.step.attributes } : {}),
   });
   if (input.step.meta && record.content) {
     record.content = [

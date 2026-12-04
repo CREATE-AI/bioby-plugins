@@ -70,6 +70,8 @@ export interface OrderDoc {
   deliveryOwner?: string;
   /** selectedWorkflow.selectedRemark。客户怎么选的：直接下单还是砍价，合作平台和形式。 */
   selectedRemark?: string;
+  /** selectedWorkflow.selectedTime。选中日期。 */
+  selectedTime?: string;
   /** selectedWorkflow.publishTime。 */
   publishTime?: string;
   isDeleted?: boolean;
