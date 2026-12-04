@@ -16,6 +16,8 @@ export interface StepDraft {
   tombstone?: boolean;
   /** 这条编号已经在会话里，哪怕游标里没有指纹也按改写提交。 */
   revise?: boolean;
+  /** 指纹没变也要再写一次。只给一次性补数据用。 */
+  force?: boolean;
   /** 不进正文。变了才会让同一条消息改写并换发生时间。 */
   meta?: string;
   /** 写到会话上的字符串表。只放在会刷新这张表的那一步。 */
@@ -34,6 +36,9 @@ export function stepRecord(input: {
 }): IngestRecord {
   const speaker = input.step.speaker.trim() || "系统";
   const source = input.source ?? SOURCE;
+  const attributes = input.step.attributes && Object.keys(input.step.attributes).length > 0
+    ? input.step.attributes
+    : undefined;
   const record = channelRecord({
     channel: source,
     kind: input.step.actor,
@@ -48,7 +53,7 @@ export function stepRecord(input: {
     type: "message",
     thread_id: input.orderId,
     text: input.step.tombstone ? "" : input.step.text,
-    ...(input.step.attributes ? { conversation_attributes: input.step.attributes } : {}),
+    ...(attributes ? { conversation_attributes: attributes } : {}),
   });
   if (input.step.meta && record.content) {
     record.content = [
@@ -61,6 +66,6 @@ export function stepRecord(input: {
     operation: input.operation,
     ...(input.operation === "create"
       ? {}
-      : { revision_id: shortHash(`${input.operation}:${input.step.text}`) }),
+      : { revision_id: shortHash(`${input.operation}:${input.step.text}:${attributes ? JSON.stringify(attributes) : ""}`) }),
   };
 }

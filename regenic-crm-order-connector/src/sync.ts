@@ -403,11 +403,15 @@ function finishClosed(
       ? "订单结束：已删除"
       : "订单已经不在交付视图，这个会话不再更新。";
   const label = order ? conversationLabel(order, project) : orderId;
-  const records = emit(
+  const records: IngestRecord[] = [];
+  if (order && order.isDeleted !== true) {
+    upgradeContextCard(order, project, cursor, records);
+  }
+  emit(
     { id: orderId },
     label,
     cursor,
-    [],
+    records,
     [{ suffix, at, kind: "end", text, actor: "assistant", speaker: "系统" }],
   );
   placeCurrentStatus(order, orderId, label, cursor, records, now);
@@ -472,13 +476,13 @@ function emit(
           : `${label}\n${step.actor}\n${step.speaker}\n${step.text}${face}`,
     );
     const previous = cursor.fp[step.suffix];
-    if (!step.tombstone && previous === hash) {
+    if (!step.tombstone && !step.force && previous === hash) {
       continue;
     }
     if (step.tombstone && !previous) {
       continue;
     }
-    const operation = step.tombstone ? "tombstone" : step.revise || previous ? "revise" : "create";
+    const operation = step.tombstone ? "tombstone" : step.revise || step.force || previous ? "revise" : "create";
     records.push(stepRecord({ orderId: order.id, label, step, occurredAt: step.occurredAt, operation }));
     if (step.tombstone) {
       delete cursor.fp[step.suffix];
@@ -740,7 +744,9 @@ function upgradeContextCard(
 ): void {
   // 第 5 版只收过订单卡片，字段是后来加的。已经停在 5 的订单再写一次，交付状态这些才会进会话。
   if ((cursor.face ?? 0) === 5) {
-    const rewrite = contextRewrite(order, project, cursor);
+    const rewrite = contextRewrite(order, project, cursor).map((step) => (
+      step.attributes && Object.keys(step.attributes).length > 0 ? { ...step, force: true } : step
+    ));
     if (rewrite.length > 0) {
       emit(order, conversationLabel(order, project), cursor, records, rewrite);
       cursor.projectFp = shortHash(JSON.stringify(contextFingerprint(order, project)));
@@ -786,6 +792,7 @@ function collapseExtraContext(
 }
 
 function contextCard(order: OrderDoc, project: ProjectDoc | null, at: string): StepDraft {
+  const attributes = orderFace(order);
   return {
     suffix: "context",
     at,
@@ -793,7 +800,7 @@ function contextCard(order: OrderDoc, project: ProjectDoc | null, at: string): S
     actor: "assistant",
     speaker: "订单",
     text: contextText(order, project),
-    attributes: orderFace(order) ?? {},
+    ...(attributes ? { attributes } : {}),
   };
 }
 
