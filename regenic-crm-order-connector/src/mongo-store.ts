@@ -233,6 +233,7 @@ const ORDER_HEAD_FIELDS = {
   bloggerLink: 1,
   deliveryOperationsUserName: 1,
   "selectedWorkflow.status": 1,
+  "selectedWorkflow.awaitingCustomerFeedback": 1,
   "selectedWorkflow.selectedTime": 1,
   "selectedWorkflow.currentFollowerName": 1,
 };
@@ -566,6 +567,7 @@ async function withProjects(database: Db, rows: Document[]): Promise<OpenOrderHe
       projectName: names.get(stringOf(row.projectId) ?? ""),
       bloggerLink: stringOf(row.bloggerLink),
       status: stringOf(workflow?.status),
+      awaitingCustomerFeedback: workflow?.awaitingCustomerFeedback === true,
       selectedTime: iso(workflow?.selectedTime),
       deliveryOwner: stringOf(row.deliveryOperationsUserName) ?? stringOf(workflow?.currentFollowerName),
     };
@@ -778,6 +780,9 @@ function mapOrder(row: Document): OrderDoc {
     bargainServiceFeeUsd: numberOf(row.bargainServiceFeeUsd),
     bargainValueAddedFeeUsd: numberOf(row.bargainValueAddedFeeUsd),
     status: stringOf(workflow?.status),
+    awaitingCustomerFeedback: workflow?.awaitingCustomerFeedback === true,
+    awaitingCustomerFeedbackAt: iso(workflow?.awaitingCustomerFeedbackAt),
+    awaitingCustomerFeedbackBy: stringOf(workflow?.awaitingCustomerFeedbackByUserName),
     inDeliveryView: asRecord(row.viewFlags)?.inDeliveryView === true,
     inExternalSubmit: asRecord(row.viewFlags)?.inSubmitView === true
       && stringOf(asRecord(row.submitWorkflow)?.status) === "REVIEWING",

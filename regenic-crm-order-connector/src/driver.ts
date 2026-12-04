@@ -39,7 +39,7 @@ import { brandIdsOf, pageChoices, projectIdsOf, uniqueStrings } from "./brands";
 import { listBrandChoices, listBrandChoicesByIds, listChooserHeads, listOrderHeadsByIds, listProjectChoices, listProjectChoicesByIds, mongoStore } from "./mongo-store";
 import { bindPushWebhook, clearPushArmed, forgetPushHost, kickPush, markPushArmed, pushArmed, readPushProgress, rememberPushHost, startDeliveryPush, stopPush } from "./push";
 import type { DeliveryStore, OpenOrderHead } from "./model";
-import { statusLabel } from "./status";
+import { deliveryStatusText } from "./status";
 import { advanceDelivery, parseOrderCursor } from "./sync";
 
 export const crmDeliverySyncDriver: ChannelDriver = {
@@ -794,7 +794,7 @@ export function chooserLabel(row: OpenOrderHead): string {
     parts.push(`交付：${owner}`);
   }
   if (row.status?.trim()) {
-    parts.push(statusLabel(row.status));
+    parts.push(deliveryStatusText(row.status, row.awaitingCustomerFeedback));
   }
   const selected = selectedClock(row.selectedTime);
   if (selected) {
@@ -814,7 +814,7 @@ function chooserTitle(row: OpenOrderHead): string {
     row.nickname,
     row.projectName,
     owner ? `交付：${owner}` : undefined,
-    row.status?.trim() ? statusLabel(row.status) : undefined,
+    row.status?.trim() ? deliveryStatusText(row.status, row.awaitingCustomerFeedback) : undefined,
     selected ? `选中：${selected}` : undefined,
     row.bloggerLink,
   ]
