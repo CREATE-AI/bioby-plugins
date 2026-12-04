@@ -155,6 +155,8 @@ async function follow() {
 async function rebuild() {
   state.rebuilding = true;
   state.progress = "正在重建";
+  state.caughtUpAt = null;
+  state.historyFrom = null;
   store.reset();
   let cursor = "";
   let epoch = "";
@@ -179,10 +181,8 @@ async function rebuild() {
   }
   store.setMeta("epoch", epoch);
   store.setMeta("next", next);
-  if (!store.meta("history_from")) {
-    store.setMeta("history_from", new Date().toISOString());
-    state.historyFrom = store.meta("history_from");
-  }
+  if (!store.meta("history_from")) store.setMeta("history_from", new Date().toISOString());
+  state.historyFrom = store.meta("history_from");
   state.rebuilding = false;
   state.progress = "";
 }

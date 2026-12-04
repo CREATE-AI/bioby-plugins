@@ -404,12 +404,17 @@ export function resolveRange(filter, now = new Date()) {
   };
 }
 
+const MAX_BUCKETS = 400;
+
 function enumerateBuckets(range, grain) {
   let cursor = bucketStart(zonedParts(new Date(range.from), range.timezone), grain);
   const buckets = [];
-  for (let guard = 0; guard < 400; guard += 1) {
+  for (;;) {
     const start = utcFromZoned(cursor.year, cursor.month, cursor.day, range.timezone);
     if (start >= range.to) break;
+    if (buckets.length >= MAX_BUCKETS) {
+      throw new BoardError(`时间范围太长，按这个粒度会超过 ${MAX_BUCKETS} 个分组，请缩短范围或换更粗的粒度`);
+    }
     const next = addGrain(cursor, grain);
     const end = utcFromZoned(next.year, next.month, next.day, range.timezone);
     if (end > range.from) {

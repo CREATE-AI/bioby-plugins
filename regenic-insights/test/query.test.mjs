@@ -134,6 +134,28 @@ test("deleting a conversation drops its messages", () => {
   }
 });
 
+test("ranges that need too many buckets are rejected, not truncated", () => {
+  const { store, root } = tempStore();
+  try {
+    const board = {
+      id: "long",
+      title: "长区间",
+      builtin: false,
+      filter: {
+        range: { kind: "absolute", from: "2024-01-01T00:00:00.000Z", to: "2026-01-01T00:00:00.000Z" },
+        timezone: "UTC",
+      },
+      components: [{ id: "daily", title: "每日", dataset: "work_runs", measure: "run_count", presentation: "bar", grain: "day" }],
+      layout: [{ component_id: "daily", x: 0, y: 0, w: 6, h: 4 }],
+    };
+    assert.throws(() => queryBoard(store.database, board, now), BoardError);
+    const monthly = { ...board, components: [{ ...board.components[0], grain: "month" }] };
+    assert.equal(component(queryBoard(store.database, monthly, now), "daily").buckets.length, 24);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 function tempStore() {
   const root = mkdtempSync(join(tmpdir(), "insights-"));
   return { root, store: openStore(join(root, "insights.sqlite")) };
