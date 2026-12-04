@@ -1,5 +1,5 @@
 import type { IngestRecord } from "@regenic/domain";
-import { isEndedStatus, statusLabel } from "./status";
+import { deliveryStatusText, isEndedStatus, showsAwaitingCustomerFeedback, statusLabel } from "./status";
 import { customerScriptFromAsk, customerScriptFromScene } from "./sentences";
 import { stepRecord, type StepDraft } from "./records";
 import { latestMailText } from "./mail-text";
@@ -58,6 +58,11 @@ export interface OrderCursor {
   collects?: string[];
   /** 当前状态那条用的时间。比会话里其他消息更晚，所以它留在最后。 */
   statusAt?: string;
+  /**
+   * 上次写进会话的「待客户反馈」徽章。没写过是 undefined。
+   * 第一次见到没标的订单只记下来，不补一条「已取消」。
+   */
+  awaitingFeedback?: boolean;
 }
 
 /** 变更记录的写法版本。旧游标低于这个数时，会把 AI 内审再写一遍。 */
@@ -495,7 +500,7 @@ function currentStatusText(order: OrderDoc | null): string {
   if (!order || order.isDeleted) {
     return "当前状态: 已删除";
   }
-  return `当前状态: ${statusLabel(order.status)}`;
+  return `当前状态: ${deliveryStatusText(order.status, order.awaitingCustomerFeedback)}`;
 }
 
 /** 每张订单固定一条。正文只写当前状态，时间排在已有消息后面。 */
@@ -569,9 +574,42 @@ function tailSteps(
     });
     cursor.status = order.status;
   }
+  steps.push(...awaitingFeedbackSteps(order, cursor, now));
   steps.push(...noticeSteps(order, cursor, now));
   void project;
   return steps;
+}
+
+/** 徽章加上或去掉时各写一条。交付状态没变也写，因为这个标记不进交付状态。 */
+function awaitingFeedbackSteps(order: OrderDoc, cursor: OrderCursor, now: string): StepDraft[] {
+  const marked = showsAwaitingCustomerFeedback(order.status, order.awaitingCustomerFeedback);
+  if (cursor.awaitingFeedback === marked) {
+    return [];
+  }
+  const previous = cursor.awaitingFeedback;
+  cursor.awaitingFeedback = marked;
+  if (previous === undefined && !marked) {
+    return [];
+  }
+  const at = marked
+    ? order.awaitingCustomerFeedbackAt || order.updatedTime || now
+    : order.updatedTime || now;
+  return [{
+    suffix: `awaiting-${marked ? "on" : "off"}-${compactTime(at)}`,
+    at,
+    kind: "status",
+    actor: "assistant",
+    speaker: "状态",
+    text: marked ? `待客户反馈：${awaitingFeedbackNote(order)}` : "待客户反馈：已取消",
+  }];
+}
+
+function awaitingFeedbackNote(order: OrderDoc): string {
+  const extra = [order.awaitingCustomerFeedbackBy?.trim(), order.awaitingCustomerFeedbackAt?.trim()]
+    .filter((item): item is string => Boolean(item))
+    .join(" ");
+  const sentence = "已回复客户，等客户确认是否推进。";
+  return extra ? `${sentence}${extra}` : sentence;
 }
 
 function summaryDrops(order: OrderDoc, cursor: OrderCursor): StepDraft[] {
@@ -1290,6 +1328,7 @@ function fieldLabel(name: string | undefined): string {
   const raw = name?.trim() ?? "";
   const mapped: Record<string, string> = {
     "selectedWorkflow.status": "交付状态",
+    "selectedWorkflow.awaitingCustomerFeedback": "待客户反馈",
     nickname: "达人昵称",
     externalQuote: "对外报价",
     influencerQuote: "达人报价",
@@ -1304,6 +1343,9 @@ function fieldLabel(name: string | undefined): string {
 function showChange(field: string | undefined, value: string | undefined): string {
   if (!value?.trim()) {
     return "空";
+  }
+  if (field === "selectedWorkflow.awaitingCustomerFeedback") {
+    return value.trim().toLowerCase() === "true" ? "已标记" : "已取消";
   }
   if ((field ?? "").toLowerCase().includes("status")) {
     return statusLabel(value);
@@ -1336,6 +1378,9 @@ function contextText(order: OrderDoc, project: ProjectDoc | null): string {
     `结算方式：${settlementLabel(order.settlementMethod)}`,
     `交付状态：${statusLabel(order.status)}`,
   ];
+  if (showsAwaitingCustomerFeedback(order.status, order.awaitingCustomerFeedback)) {
+    lines.push(`待客户反馈：${awaitingFeedbackNote(order)}`);
+  }
   if (order.deliveryOwner?.trim()) {
     lines.push(`交付跟进人：${order.deliveryOwner.trim()}`);
   }
@@ -1389,6 +1434,10 @@ function contextFingerprint(order: OrderDoc, project: ProjectDoc | null): unknow
     publish: linkList(order.publishLinks),
     owner: order.deliveryOwner ?? "",
     published: order.publishTime ?? "",
+    // 没显示徽章时不放键。否则已经同步过、没标待客户反馈的订单会整批再写一遍上下文。
+    ...(showsAwaitingCustomerFeedback(order.status, order.awaitingCustomerFeedback)
+      ? { awaiting: awaitingFeedbackNote(order) }
+      : {}),
     // 空的项不放键。否则已同步过、这几项都没填的订单，会因为多了空键全部再写一条订单消息。
     ...(terms.remark ? { remark: terms.remark } : {}),
     ...(terms.bargain ? { bargain: terms.bargain } : {}),

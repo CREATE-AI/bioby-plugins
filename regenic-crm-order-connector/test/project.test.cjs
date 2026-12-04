@@ -3,7 +3,7 @@ const test = require("node:test");
 const { conversationId } = require("@regenic/domain");
 const { freshDirectoryMemory, listDirectoryPage, pageSelectedHeads } = require("../dist/directory");
 const { crmProjectSyncDriver, projectInstallConfig, projectSelectionOf } = require("../dist/project-driver");
-const { advanceProject, emptyProjectCursor, parseProjectCursor } = require("../dist/project-sync");
+const { advanceProject, emptyProjectCursor, orderLine, parseProjectCursor } = require("../dist/project-sync");
 const { advanceDelivery, emptyOrderCursor } = require("../dist/sync");
 const { PROJECT_SOURCE, projectStreamKey } = require("../dist/locators");
 
@@ -97,6 +97,13 @@ test("a new project writes info, status and its in-delivery orders, not project 
   const inbox = records.find((record) => record.external_id === "p1:inbox");
   assert.equal(recordSurface(inbox).kind, "user");
   assert.match(recordText(inbox), /收件箱/);
+});
+
+test("a project order line keeps the delivery status and skips awaiting customer feedback", () => {
+  const line = orderLine(orderRow("a", { status: "FOLLOWING", awaitingCustomerFeedback: true }));
+  assert.match(line, /交付状态：跟进中/);
+  assert.doesNotMatch(line, /待客户反馈/);
+  assert.match(line, /订单会话：crm-delivery:a/);
 });
 
 test("later polls add a status message and update order lines, not project logs", async () => {

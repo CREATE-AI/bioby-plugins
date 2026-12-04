@@ -58,6 +58,15 @@ export interface OrderDoc {
   bargainServiceFeeUsd?: number | null;
   bargainValueAddedFeeUsd?: number | null;
   status?: string;
+  /**
+   * selectedWorkflow.awaitingCustomerFeedback。
+   * 不是交付状态。跟进中、砍价中时，交付列表在状态旁边显示「待客户反馈」。
+   */
+  awaitingCustomerFeedback?: boolean;
+  /** selectedWorkflow.awaitingCustomerFeedbackAt。 */
+  awaitingCustomerFeedbackAt?: string;
+  /** selectedWorkflow.awaitingCustomerFeedbackByUserName。 */
+  awaitingCustomerFeedbackBy?: string;
   /** viewFlags.inDeliveryView。交付视图里的订单继续同步。 */
   inDeliveryView?: boolean;
   /** 提报视图里、提报状态是审核中（REVIEWING）。已外提之后会变成这个状态。 */
@@ -175,6 +184,8 @@ export interface OpenOrderHead {
   projectName?: string;
   bloggerLink?: string;
   status?: string;
+  /** 跟进中或砍价中，并且标了待客户反馈。 */
+  awaitingCustomerFeedback?: boolean;
   /** 选中时间。Mongo 里是日期，这里收成 ISO。 */
   selectedTime?: string;
   /** 和 OrderDoc.deliveryOwner 取法一样。 */
