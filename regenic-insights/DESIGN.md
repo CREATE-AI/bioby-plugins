@@ -394,7 +394,7 @@ interface Board {
 | POST | `/api/boards/:id/copy` | 复制成一块新看板，新 id，`builtin` 为假 |
 | DELETE | `/api/boards/:id` | 删除自建看板。内置看板拒绝删除 |
 | POST | `/api/boards/:id/reset` | 把内置看板恢复成第 7.5 节。自建看板拒绝 |
-| POST | `/api/query` | 计算一块看板。body 为 `{ "board_id": "..." }` 时用已保存的；body 为一整块看板时试算草稿，不写入。返回每个组件的 `ComponentResult`。重建完成前不返回数字 |
+| POST | `/api/query` | 计算一块看板。body 为 `{ "board_id": "..." }` 时用已保存的；body 为一整块看板时试算草稿，不写入。可选 `list_views`，键是组件 id，值是 `{ offset, filters }`，只决定分页列表画出哪一页，不写入看板。返回每个组件的 `ComponentResult`。重建完成前不返回数字 |
 | POST | `/api/detail` | body 带 `board_id` 或同一份草稿、`component_id`、`key`，折线再带 `series_key`。返回这个 `key` 对应的明细，分页 |
 | POST | `/api/list` | body 带 `board_id` 或同一份草稿、`component_id`、`offset`，可带 `filters`。`filters` 的键是列表的列：`title`、`source`、`item_status`、`run_status`、`activity_on`。`title` 只匹配这一行显示的标题。返回分页列表的一页：`rows`、`total`、`offset`、`limit`。`offset` 超出时回到最后一页 |
 | GET | `/api/sources` | 分析库里出现过的会话渠道，给分页列表选渠道 |

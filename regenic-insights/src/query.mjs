@@ -83,6 +83,9 @@ export function validateBoard(input) {
 }
 
 export function queryBoard(database, board, now = new Date()) {
+  const views = board.list_views && typeof board.list_views === "object" && !Array.isArray(board.list_views)
+    ? board.list_views
+    : {};
   const valid = validateBoard(board);
   const range = resolveRange(valid.filter, now);
   return {
@@ -91,7 +94,7 @@ export function queryBoard(database, board, now = new Date()) {
     timezone: range.timezone,
     components: valid.components.map((component) => ({
       id: component.id,
-      result: queryComponent(database, component, valid.filter, now),
+      result: queryComponent(database, component, valid.filter, now, views[component.id]),
     })),
   };
 }
@@ -238,8 +241,11 @@ function listRows(database, component, filter, now, filters = {}) {
   return rows.sort(byActivity);
 }
 
-function queryComponent(database, component, filter, now) {
-  if (component.presentation === "list") return listPage(database, component, filter, now, 0);
+function queryComponent(database, component, filter, now, listView) {
+  if (component.presentation === "list") {
+    const view = listView && typeof listView === "object" ? listView : {};
+    return listPage(database, component, filter, now, view.offset, columnFilters(view.filters));
+  }
   const selected = selectCohort(database, component, filter, now);
   const note = selected.notes.join(" ");
   if (component.presentation === "number") {

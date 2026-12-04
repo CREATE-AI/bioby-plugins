@@ -193,6 +193,12 @@ test("the orchestration list pages conversations with their latest work item and
     assert.equal(first.total, 22);
     assert.equal(first.rows.length, 20);
     assert.equal(first.rows[0].key, "crm-delivery:21");
+    const viewed = component(queryBoard(store.database, {
+      ...board,
+      list_views: { list: { offset: 20, filters: { title: "订单 0" } } },
+    }, now), "list");
+    assert.deepEqual(viewed.rows.map((row) => row.key), ["crm-delivery:0"]);
+    assert.equal(viewed.offset, 0);
     const second = queryList(store.database, board, { component_id: "list", offset: 20 }, now);
     assert.deepEqual(second.rows.map((row) => row.key), ["crm-delivery:1", "crm-delivery:0"]);
     assert.equal(queryList(store.database, board, { component_id: "list", offset: 999 }, now).offset, 20);

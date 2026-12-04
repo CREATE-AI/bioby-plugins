@@ -345,6 +345,7 @@ const ITEM_FILTERS = [["none", "未编排"], ["open", "待处理"], ["running", 
 const RUN_FILTERS = [["none", "没有运行"], ["running", "运行中"], ["waiting_human", "等人工"], ["completed", "成功"], ["failed", "失败"], ["cancelled", "已取消"]];
 const listOffsets = {};
 const listKeywords = {};
+const listTickets = {};
 const MEASURES = [
   ["run_count", "运行次数", "work_runs", true],
   ["failure_rate", "失败率", "work_runs", false],
@@ -388,6 +389,15 @@ function labelOf(measure) { const row = meta(measure); return row ? row[1] : mea
 function sourceLabel(source) { return SOURCE_LABEL[source] || source || "—"; }
 function listScope(component) {
   return (component && component.source) || (current && current.filter && current.filter.channel) || "";
+}
+function listKey(componentId) {
+  return (current ? current.id : "") + ":" + componentId;
+}
+function resetListPages() {
+  if (!current) return;
+  current.components.forEach(function (component) {
+    if (component.presentation === "list") listOffsets[listKey(component.id)] = 0;
+  });
 }
 function listHeading(component) {
   const channel = listScope(component);
@@ -526,6 +536,7 @@ function paintChrome() {
     button.classList.toggle("on", range.kind !== "absolute" && range.preset === button.dataset.preset);
     button.onclick = function () {
       current.filter.range = { kind: "relative", preset: button.dataset.preset };
+      resetListPages();
       persist();
       paintChrome();
       query();
@@ -581,17 +592,37 @@ async function saveNow() {
 
 async function query() {
   const token = ++queryToken;
-  const result = await api("/api/query", "POST", draft());
+  const tickets = {};
+  current.components.forEach(function (component) {
+    if (component.presentation === "list") tickets[component.id] = listTickets[listKey(component.id)] || 0;
+  });
+  const body = draft();
+  body.list_views = listViews();
+  const result = await api("/api/query", "POST", body);
   if (token !== queryToken) return;
   if (result.rebuilding) return boot();
   if (result.error) {
     toast(result.error);
     return;
   }
-  render(result);
+  render(result, tickets);
 }
 
-function render(result) {
+function listViews() {
+  const views = {};
+  if (!current) return views;
+  current.components.forEach(function (component) {
+    if (component.presentation !== "list") return;
+    const key = listKey(component.id);
+    const offset = listOffsets[key] || 0;
+    const title = listKeywords[key] || "";
+    if (!offset && !title) return;
+    views[component.id] = { offset: offset, filters: title ? { title: title } : {} };
+  });
+  return views;
+}
+
+function render(result, tickets) {
   const byId = {};
   (result.components || []).forEach(function (item) { byId[item.id] = item.result; });
   const canvas = $("#canvas");
@@ -601,10 +632,13 @@ function render(result) {
     $("#empty-add").onclick = function () { openDrawer(null); };
     return;
   }
+  const started = tickets || {};
   current.layout.forEach(function (cell) {
     const component = current.components.filter(function (item) { return item.id === cell.component_id; })[0];
     if (!component) return;
-    const data = byId[component.id] || {};
+    const key = listKey(component.id);
+    const moved = component.presentation === "list" && (listTickets[key] || 0) !== (started[component.id] || 0);
+    const data = moved ? { loading: true } : (byId[component.id] || {});
     const card = document.createElement("article");
     card.className = "widget";
     place(card, cell);
@@ -613,7 +647,7 @@ function render(result) {
     if (component.presentation === "list") {
       bindPager(card, component);
       bindSearch(card, component);
-      if (listOffsets[component.id] || listKeywords[component.id]) loadPage(card, component, listOffsets[component.id] || 0);
+      if (moved) loadPage(card, component, listOffsets[key] || 0);
     }
     bindMove(card, cell);
     card.querySelector("[data-act=edit]").onclick = function () { openDrawer(component); };
@@ -632,7 +666,7 @@ function cardHtml(component, data, withTools) {
   const conditions = component.presentation === "list" ? listConditions(component) : "";
   const list = component.presentation === "list"
     ? (conditions ? '<span class="conds" title="' + esc(conditions) + '">' + esc(conditions) + "</span>" : "") +
-      (withTools ? '<input class="lsearch" type="search" placeholder="搜索会话" value="' + esc(listKeywords[component.id] || "") + '">' : "")
+      (withTools ? '<input class="lsearch" type="search" placeholder="搜索会话" value="' + esc(listKeywords[listKey(component.id)] || "") + '">' : "")
     : "";
   const heading = component.presentation === "list" ? listHeading(component) : (component.title || labelOf(component.measure));
   return '<header class="head"><h3>' + esc(heading) + "</h3>" + list + tools + "</header>" +
@@ -644,6 +678,7 @@ function cardHtml(component, data, withTools) {
 function blank(text) { return '<div class="blank">' + ICON.bar + "<span>" + esc(text) + "</span></div>"; }
 
 function chartHtml(component, data) {
+  if (data.loading) return blank("加载中…");
   if (data.error) return blank(data.error);
   if (component.presentation === "number") {
     const value = data.style === "zero" ? 0 : data.value;
@@ -807,7 +842,7 @@ function bindSearch(card, component) {
   input.oninput = function () {
     clearTimeout(timer);
     timer = setTimeout(function () {
-      listKeywords[component.id] = input.value.trim();
+      listKeywords[listKey(component.id)] = input.value.trim();
       loadPage(card, component, 0);
     }, 300);
   };
@@ -823,21 +858,22 @@ function bindPager(card, component) {
 }
 
 async function loadPage(card, component, offset) {
-  listOffsets[component.id] = Math.max(0, offset);
-  const token = queryToken;
-  const keyword = listKeywords[component.id] || "";
+  const key = listKey(component.id);
+  listOffsets[key] = Math.max(0, offset);
+  const ticket = (listTickets[key] = (listTickets[key] || 0) + 1);
+  const keyword = listKeywords[key] || "";
   const result = await api("/api/list", "POST", Object.assign({
     component_id: component.id,
-    offset: listOffsets[component.id],
+    offset: listOffsets[key],
     filters: keyword ? { title: keyword } : {}
   }, draft()));
-  if (token !== queryToken || !card.isConnected) return;
+  if (listTickets[key] !== ticket || !card.isConnected) return;
   if (result.rebuilding) return;
   if (result.error) {
     toast(result.error);
     return;
   }
-  listOffsets[component.id] = result.offset || 0;
+  listOffsets[key] = result.offset || 0;
   card.querySelector(".body").innerHTML = chartHtml(component, result);
   bindChart(card, component);
   bindPager(card, component);
@@ -1170,7 +1206,7 @@ $("#d-apply").onclick = function () {
   if (draftComponent.presentation === "list") delete draftComponent.title;
   else draftComponent.title = $("#d-title").value.trim() || labelOf(draftComponent.measure);
   sanitize(draftComponent);
-  delete listOffsets[draftComponent.id];
+  delete listOffsets[listKey(draftComponent.id)];
   if (creating) {
     const list = draftComponent.presentation === "list";
     const w = draftComponent.presentation === "number" ? 3 : list ? 12 : 6;
@@ -1284,6 +1320,7 @@ function bindFilter(selector, field) {
     const value = node.value.trim();
     if ((current.filter[field] || "") === value) return;
     current.filter[field] = value;
+    resetListPages();
     persist();
     query();
   };
