@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { openBoards } from "../src/boards.mjs";
 import { builtinBoards } from "../src/boards.mjs";
-import { BoardError, queryBoard, queryDetail, queryList, recipeSummary } from "../src/query.mjs";
+import { attributeFields, BoardError, queryBoard, queryDetail, queryList, recipeSummary, validateBoard } from "../src/query.mjs";
 import { openStore } from "../src/store.mjs";
 
 const now = new Date("2026-12-03T12:00:00.000Z");
@@ -239,6 +239,143 @@ test("the orchestration list pages conversations with their latest work item and
   }
 });
 
+test("order attributes and reported run usage stay empty until present", () => {
+  const { store, root } = tempStore();
+  try {
+    store.apply({
+      seq: "1",
+      kind: "conversation",
+      op: "upsert",
+      record_id: "crm-delivery:1",
+      at: "2026-12-01T00:00:00.000Z",
+      record: {
+        display_name: "订单 1",
+        source: "crm-delivery",
+        last_activity_at: "2026-12-01T00:00:00.000Z",
+        attributes: {
+          delivery_status: "待发布",
+          collection_status: "回款中",
+          creator_name: "Ada",
+          creator_url: "https://example.test/ada",
+          selected_on: "2026-11-02",
+        },
+      },
+    });
+    store.apply({
+      seq: "2",
+      kind: "work_item",
+      op: "upsert",
+      record_id: "item-1",
+      at: "2026-12-01T01:00:00.000Z",
+      record: { thread_id: "crm-delivery:1", recipe_id: "recipe-1", status: "done", created_at: "2026-12-01T01:00:00.000Z", updated_at: "2026-12-01T01:00:00.000Z" },
+    });
+    store.apply({
+      seq: "3",
+      kind: "work_run",
+      op: "upsert",
+      record_id: "run-1",
+      at: "2026-12-01T01:02:00.000Z",
+      record: {
+        work_item_id: "item-1",
+        recipe_id: "recipe-1",
+        executor_type: "agent",
+        trigger_kind: "push",
+        status: "completed",
+        created_at: "2026-12-01T01:02:00.000Z",
+        updated_at: "2026-12-01T01:02:00.000Z",
+      },
+    });
+    store.apply({
+      seq: "4",
+      kind: "work_run",
+      op: "upsert",
+      record_id: "run-2",
+      at: "2026-12-01T02:00:00.000Z",
+      record: {
+        work_item_id: "item-1",
+        recipe_id: "recipe-1",
+        executor_type: "agent",
+        trigger_kind: "push",
+        status: "completed",
+        created_at: "2026-12-01T02:00:00.000Z",
+        updated_at: "2026-12-01T02:00:00.000Z",
+        result_summary: "已回复达人",
+        uncached_input_tokens: 100,
+        cache_read_tokens: 40,
+        cache_write_tokens: 0,
+        output_tokens: 10,
+      },
+    });
+    const board = {
+      id: "orders",
+      title: "订单",
+      builtin: false,
+      filter: { range: { kind: "relative", preset: "last_7_days" }, timezone: "UTC" },
+      components: [
+        { id: "list", dataset: "conversations", measure: "orchestration", presentation: "list", source: "crm-delivery" },
+        { id: "uncached", dataset: "work_runs", measure: "uncached_input_tokens", presentation: "number" },
+        { id: "read", dataset: "work_runs", measure: "cache_read_tokens", presentation: "number" },
+        { id: "out", dataset: "work_runs", measure: "output_tokens", presentation: "number" },
+      ],
+      layout: [
+        { component_id: "list", x: 0, y: 0, w: 12, h: 4 },
+        { component_id: "uncached", x: 0, y: 4, w: 4, h: 2 },
+        { component_id: "read", x: 4, y: 4, w: 4, h: 2 },
+        { component_id: "out", x: 8, y: 4, w: 4, h: 2 },
+      ],
+    };
+    const result = queryBoard(store.database, board, now);
+    const row = component(result, "list").rows[0];
+    assert.equal(row.attributes.delivery_status, "待发布");
+    assert.equal(row.attributes.creator_name, "Ada");
+    assert.equal(row.attributes.selected_on, "2026-11-02");
+    assert.equal(row.result_summary, "已回复达人");
+    assert.equal(row.uncached_input_tokens, 100);
+    assert.equal(row.cache_read_tokens, 40);
+    assert.equal(row.cache_write_tokens, 0);
+    assert.equal(row.output_tokens, 10);
+    assert.deepEqual(component(result, "list").fields.map((field) => field.key), [
+      "collection_status", "creator_name", "creator_url", "delivery_status", "selected_on",
+    ]);
+    assert.equal(component(result, "list").fields[0].label, "回款状态");
+    const picked = validateBoard({
+      ...board,
+      components: [{ ...board.components[0], columns: ["creator_name", "selected_on"] }, ...board.components.slice(1)],
+    });
+    assert.deepEqual(picked.components[0].columns, ["creator_name", "selected_on"]);
+    assert.throws(() => validateBoard({
+      ...board,
+      components: [{ ...board.components[0], columns: ["Delivery"] }, ...board.components.slice(1)],
+    }), BoardError);
+    assert.deepEqual(attributeFields(store.database, "feishu"), []);
+    const trimmed = validateBoard({
+      ...board,
+      components: [{ ...board.components[0], base_columns: ["last_activity", "output_tokens"] }, ...board.components.slice(1)],
+    });
+    assert.deepEqual(trimmed.components[0].base_columns, ["output_tokens", "last_activity"]);
+    assert.deepEqual(validateBoard({
+      ...board,
+      components: [{ ...board.components[0], base_columns: [] }, ...board.components.slice(1)],
+    }).components[0].base_columns, []);
+    assert.throws(() => validateBoard({
+      ...board,
+      components: [{ ...board.components[0], base_columns: ["prompt"] }, ...board.components.slice(1)],
+    }), BoardError);
+    const small = { ...board, components: [{ ...board.components[0], page_size: 10 }, ...board.components.slice(1)] };
+    assert.equal(validateBoard(small).components[0].page_size, 10);
+    assert.equal(component(queryBoard(store.database, small, now), "list").limit, 10);
+    assert.throws(() => validateBoard({
+      ...board,
+      components: [{ ...board.components[0], page_size: 30 }, ...board.components.slice(1)],
+    }), BoardError);
+    assert.equal(component(result, "uncached").value, 100);
+    assert.equal(component(result, "read").value, 40);
+    assert.equal(component(result, "out").value, 10);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 function tempStore() {
   const root = mkdtempSync(join(tmpdir(), "insights-"));
   return { root, store: openStore(join(root, "insights.sqlite")) };
@@ -259,6 +396,70 @@ function automationDraft() {
     },
   };
 }
+
+test("bar and line charts compare measures that share one scale", () => {
+  const { store, root } = tempStore();
+  try {
+    store.apply(run("r1", "failed", "2026-12-01T00:00:00.000Z", "1"));
+    const completed = run("r2", "completed", "2026-12-01T02:00:00.000Z", "2");
+    completed.record.uncached_input_tokens = 10;
+    completed.record.cache_read_tokens = 0;
+    completed.record.cache_write_tokens = 1;
+    completed.record.output_tokens = 4;
+    store.apply(completed);
+    const board = {
+      id: "compare",
+      title: "对比",
+      builtin: false,
+      filter: {
+        range: { kind: "absolute", from: "2026-12-01T00:00:00.000Z", to: "2026-12-03T00:00:00.000Z" },
+        timezone: "UTC",
+      },
+      components: [
+        { id: "line", title: "运行", dataset: "work_runs", measure: "run_count", measures: ["failed_count"], presentation: "line", grain: "day" },
+        { id: "tokens", title: "token", dataset: "work_runs", measure: "output_tokens", measures: ["uncached_input_tokens", "cache_read_tokens", "cache_write_tokens"], presentation: "bar", grain: "day" },
+      ],
+      layout: [
+        { component_id: "line", x: 0, y: 0, w: 6, h: 4 },
+        { component_id: "tokens", x: 6, y: 0, w: 6, h: 4 },
+      ],
+    };
+    const result = queryBoard(store.database, board, now);
+    const line = component(result, "line");
+    assert.deepEqual(line.series.map((item) => item.key), ["run_count", "failed_count"]);
+    assert.equal(line.series[0].points.find((point) => point.key === "2026-12-01").value, 2);
+    assert.equal(line.series[1].points.find((point) => point.key === "2026-12-01").value, 1);
+    assert.equal(line.series[0].points.find((point) => point.key === "2026-12-02").value, 0);
+    const day = component(result, "tokens").buckets.find((bucket) => bucket.key === "2026-12-01");
+    assert.equal(day.series.find((item) => item.key === "output_tokens").value, 4);
+    assert.equal(day.series.find((item) => item.key === "cache_read_tokens").value, 0);
+    assert.equal(day.series.find((item) => item.key === "cache_write_tokens").value, 1);
+    assert.equal(queryDetail(store.database, board, { component_id: "line", key: "2026-12-01", series_key: "failed_count" }, now).total, 1);
+    const saved = validateBoard(board);
+    assert.deepEqual(saved.components[0].measures, ["failed_count"]);
+    assert.throws(() => validateBoard({
+      ...board,
+      components: [{ ...board.components[0], measures: ["failure_rate"] }, board.components[1]],
+    }), BoardError);
+    assert.throws(() => validateBoard({
+      ...board,
+      components: [{ ...board.components[0], presentation: "number", measures: ["failed_count"], split: undefined, grain: undefined }, board.components[1]],
+    }), BoardError);
+    assert.throws(() => validateBoard({
+      ...board,
+      components: [{ ...board.components[0], split: "status" }, board.components[1]],
+    }), BoardError);
+    assert.doesNotThrow(() => validateBoard({
+      ...board,
+      components: [
+        { id: "line", title: "响应", dataset: "conversations", measure: "first_response_median", measures: ["first_response_p90"], presentation: "line", grain: "day" },
+        board.components[1],
+      ],
+    }));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 function message(id, threadId, occurredAt, direction, seq) {
   return {

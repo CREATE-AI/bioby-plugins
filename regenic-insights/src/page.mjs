@@ -131,6 +131,14 @@ export function pageHtml() {
   .col .v { font-size: 11px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
   .col .b { width: min(32px, 64%); border-radius: 5px 5px 2px 2px; background: var(--accent); }
   .col .b.bad { background: var(--bad); }
+  .col .bars { flex: 1; width: 100%; min-height: 0; display: flex; align-items: flex-end; justify-content: center; gap: 3px; }
+  .col .bars button { flex: 1; max-width: 22px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 3px; border-radius: 4px; }
+  .col .bars button i { display: block; width: 100%; max-width: 16px; border-radius: 4px 4px 2px 2px; }
+  .col .bars .v { font-size: 10px; white-space: nowrap; }
+  .col .stack { width: min(32px, 64%); display: flex; flex-direction: column-reverse; border-radius: 5px 5px 2px 2px; overflow: hidden; }
+  .col .stack button { display: block; width: 100%; flex: none; }
+  .col .stack button:hover { filter: brightness(1.1); }
+  .series-legend .soft { color: var(--muted); }
   .xaxis { display: flex; gap: 8px; padding-top: 6px; }
   .xaxis span { flex: 1; min-width: 0; text-align: center; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .nodata { position: absolute; inset: 0 0 18px; display: grid; place-items: center; color: var(--muted); font-size: 12px; pointer-events: none; }
@@ -170,22 +178,19 @@ export function pageHtml() {
   .trow > span { position: relative; z-index: 1; }
   .trow .fill { position: absolute; left: 0; top: 3px; bottom: 3px; border-radius: 6px; background: var(--accent); opacity: .09; }
   .list { flex: 1; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
-  .lhead, .lrow { display: grid; grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) 88px minmax(0, 1.6fr) 92px; align-items: center; gap: 12px; padding: 0 8px; }
-  .list.is-one .lhead, .list.is-one .lrow { grid-template-columns: minmax(0, 2.6fr) 88px minmax(0, 1.6fr) 92px; }
-  .lhead { height: 28px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); }
-  .lbody { flex: 1; min-height: 0; overflow: auto; }
-  .lrow { width: 100%; height: 38px; border-radius: 6px; }
+  .lscroll { flex: 1; min-height: 0; overflow: auto; }
+  .lhead, .lrow { display: grid; align-items: center; gap: 12px; padding: 0 8px; width: max-content; min-width: 100%; }
+  .lhead { height: 28px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--card); z-index: 1; }
+  .lhead > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lhead .num, .lrow .num { text-align: right; }
+  .lbody { min-height: 0; }
+  .lrow { height: 38px; border-radius: 6px; }
   .lrow:hover { background: var(--hover); }
   .lrow > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lrow .name { font-weight: 500; }
   .lrow .name i { display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 0; border-radius: 99px; background: var(--bad); }
   .lrow .soft, .lrow time { color: var(--ink-2); font-variant-numeric: tabular-nums; }
   .lrow time { color: var(--muted); font-size: 12px; }
-  @container (max-width: 620px) {
-    .lhead, .lrow,
-    .list.is-one .lhead, .list.is-one .lrow { grid-template-columns: minmax(0, 2fr) 88px minmax(0, 1.4fr); }
-    .c-src, .c-at { display: none; }
-  }
   .badge { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 99px; font-size: 11.5px; font-weight: 500; background: var(--hover); color: var(--ink-2); vertical-align: middle; }
   .badge i { width: 6px; height: 6px; border-radius: 99px; background: currentColor; }
   .badge.run { background: var(--accent-soft); color: var(--accent); }
@@ -199,6 +204,8 @@ export function pageHtml() {
   .pager button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
   .pager button:disabled { opacity: .35; cursor: default; }
   .pager b { color: var(--ink-2); font-weight: 500; }
+  .pager .psize { display: flex; align-items: center; gap: 4px; margin-right: 10px; }
+  .pager select { height: 24px; padding: 0 4px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--card); color: var(--ink-2); font: inherit; cursor: pointer; }
   .blank { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--muted); font-size: 12px; }
   .blank svg { width: 22px; height: 22px; opacity: .6; }
 
@@ -233,6 +240,10 @@ export function pageHtml() {
   .toggle input { width: 16px; height: 16px; accent-color: var(--accent); }
   .toggle + .toggle { margin-top: 10px; }
   .hint { margin-left: 8px; color: var(--muted); font-weight: 400; }
+  .checks { display: flex; flex-direction: column; gap: 8px; }
+  .checks .empty { color: var(--muted); font-size: 12px; font-weight: 400; }
+  .checks .group { margin: 8px 0 0; color: var(--muted); font-size: 12px; font-weight: 600; }
+  .checks .group:first-child { margin-top: 0; }
   .pills { display: flex; flex-wrap: wrap; gap: 6px; }
   .pills button { height: 28px; padding: 0 11px; border: 1px solid var(--line-2); border-radius: 99px; color: var(--ink-2); white-space: nowrap; }
   .pills button:hover { background: var(--hover); }
@@ -282,8 +293,13 @@ export function pageHtml() {
   <div class="panel-head"><h2 id="drawer-title">添加组件</h2><button class="close" data-close type="button"></button></div>
   <div class="panel-body">
     <div class="section"><div class="label">图表类型</div><div class="types" id="types"></div></div>
-    <div class="section" id="f-measure"><label for="d-measure">指标</label><select class="select" id="d-measure"></select></div>
+    <div class="section" id="f-measure">
+      <div class="label">指标<span class="hint" id="d-measure-hint">同一类才能一起选</span></div>
+      <select class="select" id="d-measure"></select>
+      <div class="checks" id="d-measures"></div>
+    </div>
     <div class="section" id="f-lsource"><label for="d-lsource">渠道</label><select class="select" id="d-lsource"></select></div>
+    <div class="section" id="f-lfields"><div class="label">显示的列<span class="hint">会话名称始终显示</span></div><div class="checks" id="d-lfields"></div></div>
     <div class="section" id="f-lsort"><div class="label">排序</div>
       <div class="seg full" id="d-lsort"><button type="button" data-v="last_activity">最近活动</button><button type="button" data-v="last_run">最近运行</button></div>
     </div>
@@ -349,6 +365,10 @@ const listTickets = {};
 const MEASURES = [
   ["run_count", "运行次数", "work_runs", true],
   ["failure_rate", "失败率", "work_runs", false],
+  ["uncached_input_tokens", "未缓存输入", "work_runs", false],
+  ["cache_read_tokens", "缓存读", "work_runs", false],
+  ["cache_write_tokens", "缓存写", "work_runs", false],
+  ["output_tokens", "输出 token", "work_runs", false],
   ["failed_count", "已失败次数", "work_runs", true],
   ["first_response_median", "首次响应中位数", "conversations", false],
   ["first_response_p90", "首次响应 P90", "conversations", false],
@@ -357,6 +377,11 @@ const MEASURES = [
   ["inbound_count", "入站消息", "messages", true]
 ];
 const DATASET_LABEL = { work_runs: "自动化运行", conversations: "会话", messages: "消息" };
+const SCALES = [
+  ["run_count", "failed_count"],
+  ["uncached_input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens"],
+  ["first_response_median", "first_response_p90"]
+];
 const DIMS = {
   work_runs: [["recipe_id", "链路"], ["executor_type", "执行器"], ["trigger_kind", "触发方式"], ["status", "状态"], ["channel", "渠道"]],
   conversations: [["source", "渠道"]],
@@ -409,13 +434,18 @@ function badge(map, status, empty) {
   return '<span class="badge ' + known[1] + '"><i></i>' + esc(known[0]) + "</span>";
 }
 function datasetOf(measure) { const row = meta(measure); return row ? row[2] : "work_runs"; }
+function scaleOf(measure) {
+  return SCALES.filter(function (group) { return group.indexOf(measure) >= 0; })[0] || [measure];
+}
+function seriesName(line) { return meta(line.key) ? labelOf(line.key) : (line.label || line.key); }
+function seriesMeasure(component, line) { return meta(line.key) ? line.key : component.measure; }
 function additive(measure) { const row = meta(measure); return row ? row[3] : false; }
 function dimLabel(dataset, split) {
   const row = (DIMS[dataset] || []).filter(function (dim) { return dim[0] === split; })[0];
   return row ? row[1] : "记录";
 }
 function esc(value) { return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) { return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]; }); }
-function fmt(measure, value, style) {
+function fmt(measure, value, style, unit) {
   if (style === "empty" || value == null) return "—";
   if (measure === "failure_rate") return (Math.round(value * 1000) / 10) + "%";
   if (String(measure).indexOf("response") >= 0) {
@@ -685,11 +715,11 @@ function chartHtml(component, data) {
     const muted = data.style === "empty" || data.style === "zero" || value == null;
     const range = current.filter.range || {};
     const caption = component.measure === "unreplied_count" ? "当前" : (RANGE_LABEL[range.preset] || "所选时间");
-    return '<button type="button" class="metric-btn" data-key="all"><span class="metric' + (muted ? " muted" : "") + '">' + esc(fmt(component.measure, value, data.style)) + '</span><span class="caption">' + esc(caption) + "</span></button>";
+    return '<button type="button" class="metric-btn" data-key="all"><span class="metric' + (muted ? " muted" : "") + '">' + esc(fmt(component.measure, value, data.style, data.unit)) + '</span><span class="caption">' + esc(caption) + "</span></button>";
   }
   if (component.presentation === "pie") return donutHtml(component, data.buckets || []);
   if (component.presentation === "table") return tableHtml(component, data.rows || []);
-  if (component.presentation === "list") return listHtml(data, Boolean(listScope(component)));
+  if (component.presentation === "list") return listHtml(component, data);
   if (data.series) return lineHtml(component, data.series);
   if (data.buckets) return barsHtml(component, data.buckets);
   return blank("没有可显示的数据");
@@ -706,18 +736,77 @@ function xaxis(labels) {
 }
 
 function barsHtml(component, buckets) {
+  if (buckets.some(function (bucket) { return bucket.series; })) return groupedBarsHtml(buckets);
   const max = Math.max.apply(null, [0].concat(buckets.map(function (bucket) { return bucket.value || 0; })));
   const empty = max === 0;
   const showValues = !empty && buckets.length <= 14;
   const cls = component.measure === "failed_count" ? "b bad" : "b";
   const cols = buckets.map(function (bucket) {
     const height = empty || bucket.value == null ? 0 : Math.max(2, (bucket.value / max) * 86);
-    const value = fmt(component.measure, bucket.value, bucket.style);
+    const value = fmt(component.measure, bucket.value, bucket.style, bucket.unit);
     return '<button type="button" class="col" data-key="' + esc(bucket.key) + '" title="' + esc(bucket.label + "：" + value) + '">' +
       (showValues ? '<span class="v">' + esc(value) + "</span>" : "") +
       (height ? '<span class="' + cls + '" style="height:' + height + '%"></span>' : "") + "</button>";
   }).join("");
   return '<div class="chart"><div class="plot">' + gridlines() + '<div class="cols">' + cols + "</div></div>" +
+    xaxis(buckets.map(function (bucket) { return bucket.label; })) +
+    (empty ? '<div class="nodata"><span>这段时间没有数据</span></div>' : "") + "</div>";
+}
+
+const TOKEN_MEASURES = ["uncached_input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens"];
+
+function stacksTokens(buckets) {
+  const names = (buckets[0] && buckets[0].series) || [];
+  return names.length > 1 && names.every(function (item) { return TOKEN_MEASURES.indexOf(item.key) >= 0; });
+}
+
+function groupedBarsHtml(buckets) {
+  const stacked = stacksTokens(buckets);
+  const totalOf = function (bucket) {
+    let sum = null;
+    (bucket.series || []).forEach(function (item) { if (item.value != null) sum = (sum || 0) + item.value; });
+    return sum;
+  };
+  let max = 0;
+  buckets.forEach(function (bucket) {
+    if (stacked) {
+      const total = totalOf(bucket);
+      if ((total || 0) > max) max = total;
+      return;
+    }
+    (bucket.series || []).forEach(function (item) { if ((item.value || 0) > max) max = item.value; });
+  });
+  const empty = max === 0;
+  const names = (buckets[0] && buckets[0].series) || [];
+  const showValues = !empty && buckets.length * (stacked ? 1 : names.length) <= 16;
+  const legend = '<div class="series-legend">' + names.map(function (item, index) {
+    return '<span><i class="dot" style="background:' + COLORS[index % COLORS.length] + '"></i>' + esc(labelOf(item.key)) + "</span>";
+  }).join("") + (stacked ? '<span class="soft">柱高是四项合计</span>' : "") + "</div>";
+  const cols = buckets.map(function (bucket) {
+    if (stacked) {
+      const total = totalOf(bucket);
+      const tip = (bucket.series || []).map(function (item) {
+        return labelOf(item.key) + "：" + fmt(item.key, item.value, item.style, item.unit);
+      }).concat(["合计：" + fmt("output_tokens", total)]).join("\\n");
+      const height = empty || !total ? 0 : Math.max(2, (total / max) * 86);
+      const parts = (bucket.series || []).map(function (item, index) {
+        if (!item.value) return "";
+        return '<button type="button" data-key="' + esc(bucket.key) + '" data-series="' + esc(item.key) + '" title="' + esc(bucket.label + "\\n" + tip) + '" style="height:' + ((item.value / total) * 100) + "%;background:" + COLORS[index % COLORS.length] + '"></button>';
+      }).join("");
+      return '<div class="col" title="' + esc(bucket.label + "\\n" + tip) + '">' +
+        (showValues ? '<span class="v">' + esc(fmt("output_tokens", total)) + "</span>" : "") +
+        (height ? '<div class="stack" style="height:' + height + '%">' + parts + "</div>" : "") + "</div>";
+    }
+    const bars = (bucket.series || []).map(function (item, index) {
+      const height = empty || item.value == null ? 0 : Math.max(2, (item.value / max) * 86);
+      const value = fmt(item.key, item.value, item.style, item.unit);
+      return '<button type="button" data-key="' + esc(bucket.key) + '" data-series="' + esc(item.key) + '" title="' + esc(labelOf(item.key) + " · " + bucket.label + "：" + value) + '">' +
+        (showValues ? '<span class="v">' + esc(value) + "</span>" : "") +
+        (height ? '<i style="height:' + height + '%;background:' + COLORS[index % COLORS.length] + '"></i>' : "") + "</button>";
+    }).join("");
+    return '<div class="col"><div class="bars">' + bars + "</div></div>";
+  }).join("");
+  return legend + '<div class="chart"><div class="plot">' + gridlines() + '<div class="cols">' + cols + "</div></div>" +
     xaxis(buckets.map(function (bucket) { return bucket.label; })) +
     (empty ? '<div class="nodata"><span>这段时间没有数据</span></div>' : "") + "</div>";
 }
@@ -750,19 +839,19 @@ function lineHtml(component, series) {
   }).join("");
   const legend = series.length > 1
     ? '<div class="series-legend">' + series.map(function (line, index) {
-        return '<span><i class="dot" style="background:' + COLORS[index % COLORS.length] + '"></i>' + esc(line.label) + "</span>";
+        return '<span><i class="dot" style="background:' + COLORS[index % COLORS.length] + '"></i>' + esc(seriesName(line)) + "</span>";
       }).join("") + "</div>"
     : "";
   let hits = "";
   if (series.length === 1) {
     hits = '<div class="hits">' + first.map(function (point) {
-      return '<button type="button" data-key="' + esc(point.key) + '" data-series="' + esc(series[0].key) + '" title="' + esc(point.label + "：" + fmt(component.measure, point.value, point.style)) + '"></button>';
+      return '<button type="button" data-key="' + esc(point.key) + '" data-series="' + esc(series[0].key) + '" title="' + esc(point.label + "：" + fmt(seriesMeasure(component, series[0]), point.value, point.style, point.unit)) + '"></button>';
     }).join("") + "</div>";
   } else if (!empty) {
     hits = series.map(function (line, index) {
       return line.points.map(function (point, pointIndex) {
         if (point.value == null) return "";
-        return '<button type="button" class="pt" style="left:' + xOf(pointIndex) + "%;top:" + yOf(point.value) + "%;border-color:" + COLORS[index % COLORS.length] + '" data-key="' + esc(point.key) + '" data-series="' + esc(line.key) + '" title="' + esc(line.label + " · " + point.label + "：" + fmt(component.measure, point.value, point.style)) + '"></button>';
+        return '<button type="button" class="pt" style="left:' + xOf(pointIndex) + "%;top:" + yOf(point.value) + "%;border-color:" + COLORS[index % COLORS.length] + '" data-key="' + esc(point.key) + '" data-series="' + esc(line.key) + '" title="' + esc(seriesName(line) + " · " + point.label + "：" + fmt(seriesMeasure(component, line), point.value, point.style, point.unit)) + '"></button>';
       }).join("");
     }).join("");
   }
@@ -784,7 +873,7 @@ function donutHtml(component, buckets) {
   }).join(", ");
   const legend = buckets.map(function (bucket, index) {
     const pct = Math.round(((bucket.value || 0) / total) * 1000) / 10;
-    return '<button type="button" data-key="' + esc(bucket.key) + '"><i class="dot" style="background:' + COLORS[index % COLORS.length] + '"></i><span class="lbl">' + esc(bucket.label) + '</span><span class="pct">' + pct + "%</span><b>" + esc(fmt(component.measure, bucket.value, bucket.style)) + "</b></button>";
+    return '<button type="button" data-key="' + esc(bucket.key) + '"><i class="dot" style="background:' + COLORS[index % COLORS.length] + '"></i><span class="lbl">' + esc(bucket.label) + '</span><span class="pct">' + pct + "%</span><b>" + esc(fmt(component.measure, bucket.value, bucket.style, bucket.unit)) + "</b></button>";
   }).join("");
   return '<div class="donut-wrap"><div class="donut" style="background:conic-gradient(' + stops + ')"><div class="hole"><b>' + esc(fmt(component.measure, total)) + '</b><span>合计</span></div></div><div class="legend">' + legend + "</div></div>";
 }
@@ -796,11 +885,64 @@ function tableHtml(component, rows) {
   return '<div class="table"><div class="thead"><span>#</span><span>' + esc(component.list_records ? "记录" : dimLabel(component.dataset, component.split)) + "</span><span>" + esc(labelOf(component.measure)) + '</span></div><div class="tbody">' +
     rows.map(function (row, index) {
       const fill = showFill && row.value ? '<i class="fill" style="width:' + ((row.value / max) * 100) + '%"></i>' : "";
-      return '<button type="button" class="trow" data-key="' + esc(row.key) + '" data-target="' + esc(row.target || "") + '" data-id="' + esc(row.record_id || "") + '" data-thread="' + esc(row.thread_id || "") + '"><span class="rank">' + (index + 1) + '</span><span class="lbl">' + esc(row.label) + '</span><span class="val">' + esc(fmt(component.measure, row.value, row.value == null ? "empty" : "value")) + "</span>" + fill + "</button>";
+      return '<button type="button" class="trow" data-key="' + esc(row.key) + '" data-target="' + esc(row.target || "") + '" data-id="' + esc(row.record_id || "") + '" data-thread="' + esc(row.thread_id || "") + '"><span class="rank">' + (index + 1) + '</span><span class="lbl">' + esc(row.label) + '</span><span class="val">' + esc(fmt(component.measure, row.value, row.value == null ? "empty" : "value", row.unit)) + "</span>" + fill + "</button>";
     }).join("") + "</div></div>";
 }
 
-function listHtml(data, oneChannel) {
+function countText(value) {
+  return Number.isInteger(value) ? Number(value).toLocaleString("zh-CN") : "";
+}
+
+function softCell(text) {
+  return '<span class="soft" title="' + esc(text || "") + '">' + esc(text || "") + "</span>";
+}
+
+const LIST_BASE = [
+  ["source", "渠道", "96px", function (row) { return softCell(sourceLabel(row.source)); }],
+  ["item_status", "编排状态", "88px", function (row) { return "<span>" + badge(ITEM_STATUS, row.item_status, "未编排") + "</span>"; }],
+  ["run", "最近运行", "148px", function (row) {
+    return '<span class="run-cell">' + badge(RUN_STATUS, row.run_status, "—") + (row.run_at ? "<time>" + esc(clock(row.run_at)) + "</time>" : "") + "</span>";
+  }],
+  ["result", "执行结果", "220px", function (row) { return softCell(row.result_summary); }],
+  ["uncached_input_tokens", "未缓存输入", "88px", function (row) { return '<span class="soft num">' + esc(countText(row.uncached_input_tokens)) + "</span>"; }],
+  ["cache_read_tokens", "缓存读", "88px", function (row) { return '<span class="soft num">' + esc(countText(row.cache_read_tokens)) + "</span>"; }],
+  ["cache_write_tokens", "缓存写", "88px", function (row) { return '<span class="soft num">' + esc(countText(row.cache_write_tokens)) + "</span>"; }],
+  ["output_tokens", "输出 token", "88px", function (row) { return '<span class="soft num">' + esc(countText(row.output_tokens)) + "</span>"; }],
+  ["last_activity", "最近活动", "104px", function (row) { return "<time>" + esc(clock(row.last_activity_at)) + "</time>"; }]
+];
+const NUMERIC_COLUMNS = ["uncached_input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens"];
+
+function shownBase(component) {
+  return Array.isArray(component.base_columns) ? component.base_columns : LIST_BASE.map(function (column) { return column[0]; });
+}
+
+function listColumns(component, data) {
+  const oneChannel = Boolean(listScope(component));
+  const shown = shownBase(component);
+  const present = {};
+  (data.fields || []).forEach(function (field) { present[field.key] = field.label || field.key; });
+  const attributes = (component.columns || []).filter(function (key) { return present[key]; }).map(function (key) {
+    return {
+      key: key,
+      label: present[key],
+      width: key.slice(-4) === "_url" ? "180px" : "120px",
+      cell: function (row) { return softCell((row.attributes || {})[key]); }
+    };
+  });
+  const base = LIST_BASE.filter(function (column) {
+    if (column[0] === "source" && oneChannel) return false;
+    return shown.indexOf(column[0]) >= 0;
+  }).map(function (column) {
+    return { key: column[0], label: column[1], width: column[2], cell: column[3] };
+  });
+  const source = base.filter(function (column) { return column.key === "source"; });
+  const rest = base.filter(function (column) { return column.key !== "source"; });
+  return source.concat(attributes, rest);
+}
+
+function listHtml(component, data) {
+  const oneChannel = Boolean(listScope(component));
+  const columns = listColumns(component, data);
   const rows = data.rows || [];
   const total = data.total || 0;
   if (!total) return blank("没有符合条件的会话");
@@ -808,17 +950,23 @@ function listHtml(data, oneChannel) {
   const limit = data.limit || 20;
   const pages = Math.max(1, Math.ceil(total / limit));
   const page = Math.floor(offset / limit) + 1;
-  return '<div class="list' + (oneChannel ? " is-one" : "") + '"><div class="lhead"><span>会话</span>' + (oneChannel ? "" : '<span class="c-src">渠道</span>') + '<span>编排状态</span><span>最近运行</span><span class="c-at">最近活动</span></div><div class="lbody">' +
+  const template = "grid-template-columns:" + ["260px"].concat(columns.map(function (column) { return column.width; })).join(" ");
+  const head = columns.map(function (column) {
+    return '<span class="' + (NUMERIC_COLUMNS.indexOf(column.key) >= 0 ? "num" : "") + '" title="' + esc(column.label) + '">' + esc(column.label) + "</span>";
+  }).join("");
+  return '<div class="list' + (oneChannel ? " is-one" : "") + '"><div class="lscroll"><div class="lhead" style="' + template + '"><span>会话</span>' +
+    head + '</div><div class="lbody">' +
     rows.map(function (row) {
-      return '<button type="button" class="lrow" data-key="' + esc(row.key) + '" data-target="thread" data-id="' + esc(row.record_id) + '" title="' + esc(row.label) + '">' +
+      return '<button type="button" class="lrow" style="' + template + '" data-key="' + esc(row.key) + '" data-target="thread" data-id="' + esc(row.record_id) + '" title="' + esc(row.label) + '">' +
         '<span class="name">' + (row.unreplied ? '<i title="未回复"></i>' : "") + esc(row.label) + "</span>" +
-        (oneChannel ? "" : '<span class="soft c-src">' + esc(sourceLabel(row.source)) + "</span>") +
-        "<span>" + badge(ITEM_STATUS, row.item_status, "未编排") + "</span>" +
-        '<span class="run-cell">' + badge(RUN_STATUS, row.run_status, "—") + (row.run_at ? "<time>" + esc(clock(row.run_at)) + "</time>" : "") + "</span>" +
-        '<time class="c-at">' + esc(clock(row.last_activity_at)) + "</time></button>";
-    }).join("") + "</div>" +
+        columns.map(function (column) { return column.cell(row); }).join("") + "</button>";
+    }).join("") + "</div></div>" +
     '<div class="pager"><span class="num"><b>' + (offset + 1) + "–" + Math.min(offset + limit, total) + "</b> · 共 " + total.toLocaleString("zh-CN") + " 条</span>" +
-    '<div class="grow"></div><span class="num">' + page + " / " + pages + "</span>" +
+    '<div class="grow"></div>' +
+    '<label class="psize">每页<select data-page-size>' + [10, 20, 50, 100].map(function (size) {
+      return '<option value="' + size + '"' + (size === limit ? " selected" : "") + ">" + size + "</option>";
+    }).join("") + "</select>条</label>" +
+    '<span class="num">' + page + " / " + pages + "</span>" +
     '<button type="button" data-page="' + (offset - limit) + '" title="上一页"' + (offset <= 0 ? " disabled" : "") + ">" + ICON.prev + "</button>" +
     '<button type="button" data-page="' + (offset + limit) + '" title="下一页"' + (offset + limit >= total ? " disabled" : "") + ">" + ICON.next + "</button></div></div>";
 }
@@ -855,6 +1003,21 @@ function bindPager(card, component) {
       loadPage(card, component, Number(button.dataset.page));
     };
   });
+  const size = card.querySelector("[data-page-size]");
+  if (!size) return;
+  size.onclick = function (event) { event.stopPropagation(); };
+  size.onchange = function () {
+    const value = Number(size.value);
+    const target = current.components.filter(function (item) { return item.id === component.id; })[0] || component;
+    if (value === 20) delete target.page_size;
+    else target.page_size = value;
+    if (target !== component) {
+      if (value === 20) delete component.page_size;
+      else component.page_size = value;
+    }
+    persist();
+    loadPage(card, component, 0);
+  };
 }
 
 async function loadPage(card, component, offset) {
@@ -1015,12 +1178,19 @@ function paintDrawer() {
     if (type === "pie" && !row[3]) return;
     (groups[row[2]] = groups[row[2]] || []).push(row);
   });
-  $("#d-measure").innerHTML = Object.keys(groups).map(function (dataset) {
-    return '<optgroup label="' + DATASET_LABEL[dataset] + '">' + groups[dataset].map(function (row) {
-      return '<option value="' + row[0] + '">' + row[1] + "</option>";
-    }).join("") + "</optgroup>";
-  }).join("");
-  $("#d-measure").value = draftComponent.measure;
+  const multi = type === "bar" || type === "line";
+  $("#d-measure").hidden = multi;
+  $("#d-measures").hidden = !multi;
+  $("#d-measure-hint").hidden = !multi;
+  if (multi) paintMeasureChecks(groups);
+  else {
+    $("#d-measure").innerHTML = Object.keys(groups).map(function (dataset) {
+      return '<optgroup label="' + DATASET_LABEL[dataset] + '">' + groups[dataset].map(function (row) {
+        return '<option value="' + row[0] + '">' + row[1] + "</option>";
+      }).join("") + "</optgroup>";
+    }).join("");
+    $("#d-measure").value = draftComponent.measure;
+  }
   const dims = DIMS[draftComponent.dataset] || [];
   $("#d-split").innerHTML = (type === "line" ? '<option value="">不拆分（一条线）</option>' : "") + dims.map(function (dim) {
     return '<option value="' + dim[0] + '">' + dim[1] + "</option>";
@@ -1037,16 +1207,19 @@ function paintDrawer() {
   $("#f-list").hidden = type !== "table";
   $("#f-title").hidden = isList;
   $("#f-lsource").hidden = !isList;
+  $("#f-lfields").hidden = !isList;
   $("#f-lsort").hidden = !isList;
   $("#f-lrange").hidden = !isList;
   $("#f-litem").hidden = !isList;
   $("#f-lrun").hidden = !isList;
+  if (type === "line" && (draftComponent.measures || []).length) $("#f-split").hidden = true;
   if (isList) {
     paintSources();
     paintPills("#d-litem", ITEM_FILTERS, "item_statuses");
     paintPills("#d-lrun", RUN_FILTERS, "run_statuses");
     $("#d-lrange").checked = draftComponent.in_range === true;
     $("#d-lunreplied").checked = draftComponent.unreplied_only === true;
+    paintFields();
     document.querySelectorAll("#d-lsort button").forEach(function (button) {
       button.classList.toggle("on", button.dataset.v === (draftComponent.sort || "last_activity"));
     });
@@ -1063,9 +1236,26 @@ function sanitize(component) {
   if (component.presentation === "list") {
     component.dataset = "conversations";
     component.measure = LIST_MEASURE;
-    delete component.split; delete component.grain; delete component.list_records;
+    delete component.split; delete component.grain; delete component.list_records; delete component.measures;
     if (!component.sort) component.sort = "last_activity";
     if (!component.source) delete component.source;
+    if (Array.isArray(component.columns)) {
+      const seen = {};
+      component.columns = component.columns.filter(function (key) {
+        if (typeof key !== "string" || !/^[a-z][a-z0-9_]{0,31}$/.test(key) || seen[key]) return false;
+        seen[key] = true;
+        return true;
+      }).slice(0, 8);
+      if (!component.columns.length) delete component.columns;
+    } else {
+      delete component.columns;
+    }
+    if (Array.isArray(component.base_columns)) {
+      const known = LIST_BASE.map(function (column) { return column[0]; });
+      component.base_columns = known.filter(function (key) { return component.base_columns.indexOf(key) >= 0; });
+    } else {
+      delete component.base_columns;
+    }
     if (!component.in_range) delete component.in_range;
     if (!component.unreplied_only) delete component.unreplied_only;
     if (!(component.item_statuses || []).length) delete component.item_statuses;
@@ -1073,8 +1263,21 @@ function sanitize(component) {
     return;
   }
   if (component.measure === LIST_MEASURE) component.measure = "run_count";
-  delete component.sort; delete component.source; delete component.in_range;
+  delete component.sort; delete component.source; delete component.columns; delete component.base_columns; delete component.page_size; delete component.in_range;
   delete component.unreplied_only; delete component.item_statuses; delete component.run_statuses;
+  if (component.presentation === "bar" || component.presentation === "line") {
+    const allowed = scaleOf(component.measure);
+    const seen = {};
+    component.measures = (component.measures || []).filter(function (key) {
+      if (allowed.indexOf(key) < 0 || key === component.measure || seen[key]) return false;
+      seen[key] = true;
+      return true;
+    }).slice(0, 3);
+    if (!component.measures.length) delete component.measures;
+    if (component.presentation === "line" && component.measures) delete component.split;
+  } else {
+    delete component.measures;
+  }
   component.dataset = datasetOf(component.measure);
   const dims = DIMS[component.dataset];
   const validSplit = dims.some(function (dim) { return dim[0] === component.split; });
@@ -1116,6 +1319,48 @@ function schedulePreview() {
     $("#preview").style.height = component.presentation === "list" ? "320px" : "";
     $("#preview").innerHTML = cardHtml(component, data, false);
   }, 200);
+}
+function compareTitle(component) {
+  return [component.measure].concat(component.measures || []).map(labelOf).join(" · ");
+}
+function chosenMeasures() {
+  return [draftComponent.measure].concat(draftComponent.measures || []);
+}
+function paintMeasureChecks(groups) {
+  const chosen = chosenMeasures();
+  const box = $("#d-measures");
+  box.innerHTML = Object.keys(groups).map(function (dataset) {
+    return '<div class="group">' + DATASET_LABEL[dataset] + "</div>" + groups[dataset].map(function (row) {
+      return '<label class="toggle"><input type="checkbox" data-measure="' + row[0] + '"' +
+        (chosen.indexOf(row[0]) >= 0 ? " checked" : "") + ">" + esc(row[1]) + "</label>";
+    }).join("");
+  }).join("");
+  box.querySelectorAll("input").forEach(function (input) {
+    input.onchange = function () {
+      const before = compareTitle(draftComponent);
+      const key = input.dataset.measure;
+      const current = chosenMeasures();
+      let next;
+      if (input.checked && scaleOf(draftComponent.measure).indexOf(key) < 0) next = [key];
+      else next = MEASURES.map(function (row) { return row[0]; }).filter(function (measure) {
+        if (measure === key) return input.checked;
+        return current.indexOf(measure) >= 0;
+      });
+      if (!next.length) {
+        input.checked = true;
+        return;
+      }
+      const single = labelOf(draftComponent.measure);
+      draftComponent.measure = next[0];
+      if (next.length > 1) draftComponent.measures = next.slice(1);
+      else delete draftComponent.measures;
+      if (!draftComponent.title || draftComponent.title === single || draftComponent.title === before) {
+        draftComponent.title = next.length > 1 ? compareTitle(draftComponent) : "";
+      }
+      sanitize(draftComponent);
+      paintDrawer();
+    };
+  });
 }
 $("#d-measure").onchange = function (event) {
   const previousLabel = labelOf(draftComponent.measure);
@@ -1164,8 +1409,69 @@ async function paintSources() {
 $("#d-lsource").onchange = function (event) {
   if (event.target.value) draftComponent.source = event.target.value;
   else delete draftComponent.source;
+  delete draftComponent.columns;
+  paintFields();
   schedulePreview();
 };
+let fieldTicket = 0;
+async function paintFields() {
+  const section = $("#f-lfields");
+  const box = $("#d-lfields");
+  const ticket = (fieldTicket += 1);
+  if (!draftComponent || draftComponent.presentation !== "list") {
+    section.hidden = true;
+    return;
+  }
+  section.hidden = false;
+  const source = listScope(draftComponent);
+  const render = function (fields, pending) {
+    const shown = shownBase(draftComponent);
+    const chosen = draftComponent.columns || [];
+    const base = LIST_BASE.filter(function (column) { return !(source && column[0] === "source"); });
+    let html = '<div class="group">通用</div>' + base.map(function (column) {
+      return '<label class="toggle"><input type="checkbox" data-base="' + column[0] + '"' +
+        (shown.indexOf(column[0]) >= 0 ? " checked" : "") + ">" + esc(column[1]) + "</label>";
+    }).join("");
+    if (source) {
+      html += '<div class="group">' + esc(sourceLabel(source)) + "</div>";
+      if (pending) html += '<span class="empty">正在读取这个渠道的字段</span>';
+      else if (!fields.length) html += '<span class="empty">这个渠道还没有自己的字段</span>';
+      else html += fields.map(function (field) {
+        return '<label class="toggle"><input type="checkbox" data-attr="' + esc(field.key) + '"' +
+          (chosen.indexOf(field.key) >= 0 ? " checked" : "") + ">" + esc(field.label || field.key) + "</label>";
+      }).join("");
+    }
+    box.innerHTML = html;
+    box.querySelectorAll("input[data-base]").forEach(function (input) {
+      input.onchange = function () {
+        const current = shownBase(draftComponent);
+        const next = LIST_BASE.map(function (column) { return column[0]; }).filter(function (key) {
+          if (key === input.dataset.base) return input.checked;
+          return current.indexOf(key) >= 0;
+        });
+        if (next.length === LIST_BASE.length) delete draftComponent.base_columns;
+        else draftComponent.base_columns = next;
+        schedulePreview();
+      };
+    });
+    box.querySelectorAll("input[data-attr]").forEach(function (input) {
+      input.onchange = function () {
+        const next = fields.map(function (field) { return field.key; }).filter(function (key) {
+          if (key === input.dataset.attr) return input.checked;
+          return (draftComponent.columns || []).indexOf(key) >= 0;
+        });
+        if (next.length) draftComponent.columns = next;
+        else delete draftComponent.columns;
+        schedulePreview();
+      };
+    });
+  };
+  render([], Boolean(source));
+  if (!source) return;
+  const result = await api("/api/attributes?source=" + encodeURIComponent(source));
+  if (ticket !== fieldTicket || !draftComponent || listScope(draftComponent) !== source) return;
+  render(Array.isArray(result) ? result : [], false);
+}
 document.querySelectorAll("#d-lsort button").forEach(function (button) {
   button.onclick = function () { draftComponent.sort = button.dataset.v; paintDrawer(); };
 });

@@ -3,7 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import { catalog } from "./catalog.mjs";
 import { openBoards } from "./boards.mjs";
-import { BoardError, queryBoard, queryDetail, queryList, recipeSummary } from "./query.mjs";
+import { attributeFields, BoardError, queryBoard, queryDetail, queryList, recipeSummary } from "./query.mjs";
 import { openStore } from "./store.mjs";
 import { pageHtml } from "./page.mjs";
 
@@ -116,6 +116,10 @@ const server = createServer(async (request, response) => {
         return;
       }
       send(response, 200, queryList(store.database, board, body));
+      return;
+    }
+    if (request.method === "GET" && url.pathname === "/api/attributes") {
+      send(response, 200, attributeFields(store.database, url.searchParams.get("source") ?? ""));
       return;
     }
     if (request.method === "GET" && url.pathname === "/api/sources") {

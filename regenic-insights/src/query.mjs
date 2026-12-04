@@ -3,14 +3,25 @@ import {
   DIMENSIONS,
   ENUMS,
   FAILED_NOTE,
+  LIST_BASE_COLUMNS,
   LIST_ITEM_STATUSES,
   LIST_MEASURE,
   LIST_RUN_STATUSES,
   LIST_SORTS,
   MEASURES,
+  SCALES,
 } from "./catalog.mjs";
 
 const LIST_PAGE = 20;
+const LIST_PAGE_SIZES = [10, 20, 50, 100];
+const ATTRIBUTE_KEY = /^[a-z][a-z0-9_]{0,31}$/;
+const ATTRIBUTE_LABEL = {
+  delivery_status: "交付状态",
+  collection_status: "回款状态",
+  creator_name: "达人",
+  creator_url: "链接",
+  selected_on: "选中日期",
+};
 
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 
@@ -168,16 +179,36 @@ function columnFilters(raw) {
 function listPage(database, component, filter, now, offset, filters = {}) {
   const rows = listRows(database, component, filter, now, filters);
   const total = rows.length;
-  const last = Math.max(0, Math.floor((total - 1) / LIST_PAGE) * LIST_PAGE);
-  const start = Math.min(last, Math.max(0, Math.floor((Number(offset) || 0) / LIST_PAGE) * LIST_PAGE));
+  const size = component.page_size || LIST_PAGE;
+  const last = Math.max(0, Math.floor((total - 1) / size) * size);
+  const start = Math.min(last, Math.max(0, Math.floor((Number(offset) || 0) / size) * size));
   return {
     presentation: "list",
     style: total === 0 ? "zero" : "value",
     total,
     offset: start,
-    limit: LIST_PAGE,
-    rows: rows.slice(start, start + LIST_PAGE),
+    limit: size,
+    fields: attributeFields(database, listSource(component, filter)),
+    rows: rows.slice(start, start + size),
   };
+}
+
+export function attributeFields(database, source) {
+  if (!source) return [];
+  const keys = new Set();
+  for (const row of database.prepare(`
+    SELECT attributes_json FROM conversations WHERE source = ? AND attributes_json IS NOT NULL
+  `).all(source)) {
+    for (const key of Object.keys(attributesOf(row.attributes_json))) {
+      if (ATTRIBUTE_KEY.test(key)) keys.add(key);
+    }
+  }
+  return [...keys].sort().map((key) => ({ key, label: ATTRIBUTE_LABEL[key] || key }));
+}
+
+function listSource(component, filter) {
+  if (component.source && filter.channel && component.source !== filter.channel) return "";
+  return component.source || filter.channel || "";
 }
 
 function listRows(database, component, filter, now, filters = {}) {
@@ -190,12 +221,16 @@ function listRows(database, component, filter, now, filters = {}) {
     if (!known || String(item.updated_at) > String(known.updated_at)) items.set(item.thread_id, item);
   }
   const runs = new Map();
-  for (const run of database.prepare(`SELECT id, work_item_id, status, created_at FROM work_runs`).all()) {
+  for (const run of database.prepare(`
+    SELECT id, work_item_id, status, created_at, result_summary,
+           uncached_input_tokens, cache_read_tokens, cache_write_tokens, output_tokens
+    FROM work_runs
+  `).all()) {
     const known = runs.get(run.work_item_id);
     if (!known || String(run.created_at) > String(known.created_at)) runs.set(run.work_item_id, run);
   }
   const rows = database.prepare(`
-    SELECT thread_id, display_name, source, last_activity_at, is_unreplied FROM conversations
+    SELECT thread_id, display_name, source, last_activity_at, is_unreplied, attributes_json FROM conversations
   `).all().flatMap((row) => {
     const source = row.source ?? "";
     if (filter.channel && source !== filter.channel) return [];
@@ -229,6 +264,12 @@ function listRows(database, component, filter, now, filters = {}) {
       run_id: run?.id ?? null,
       run_status: run?.status ?? null,
       run_at: run?.created_at ?? null,
+      attributes: attributesOf(row.attributes_json),
+      result_summary: run?.result_summary ?? null,
+      uncached_input_tokens: run?.uncached_input_tokens ?? null,
+      cache_read_tokens: run?.cache_read_tokens ?? null,
+      cache_write_tokens: run?.cache_write_tokens ?? null,
+      output_tokens: run?.output_tokens ?? null,
     }];
   });
   const byActivity = (left, right) =>
@@ -250,7 +291,7 @@ function queryComponent(database, component, filter, now, listView) {
   const note = selected.notes.join(" ");
   if (component.presentation === "number") {
     const measured = measureValue(component.measure, selected.rows);
-    return finish(component, measured.style, measured.value, note);
+    return finish(component, measured.style, measured.value, note, measured.unit);
   }
   if (component.list_records) {
     const measured = measureValue(component.measure, selected.rows);
@@ -265,6 +306,7 @@ function queryComponent(database, component, filter, now, listView) {
       })),
     };
   }
+  const measures = chartMeasures(component);
   if (component.grain && component.split) {
     const groups = capGroups(groupRows(selected.rows, component.split), component.measure);
     const buckets = enumerateBuckets(selected.range, component.grain);
@@ -280,24 +322,31 @@ function queryComponent(database, component, filter, now, listView) {
     };
   }
   if (component.grain) {
-    const buckets = enumerateBuckets(selected.range, component.grain).map((bucket) => {
+    const buckets = enumerateBuckets(selected.range, component.grain);
+    if (measures.length > 1) {
+      return comparedChart(component, note, buckets, (bucket) => selected.rows.filter((row) => inBucket(row, bucket)), measures);
+    }
+    const drawn = buckets.map((bucket) => {
       const measured = measureValue(component.measure, selected.rows.filter((row) => inBucket(row, bucket)));
-      return { key: bucket.key, label: bucket.label, value: measured.value, style: measured.style };
+      return { key: bucket.key, label: bucket.label, value: measured.value, style: measured.style, ...(measured.unit ? { unit: measured.unit } : {}) };
     });
     if (component.presentation === "line") {
       return {
         presentation: "line",
         style: "value",
         note: note || undefined,
-        series: [{ key: "all", label: component.title, points: buckets }],
+        series: [{ key: "all", label: component.title, points: drawn }],
       };
     }
-    return { presentation: "bar", style: "value", note: note || undefined, buckets };
+    return { presentation: "bar", style: "value", note: note || undefined, buckets: drawn };
   }
   const groups = capGroups(groupRows(selected.rows, component.split), component.measure, groupLimit(component));
+  if (measures.length > 1) {
+    return comparedChart(component, note, groups, (group) => group.records, measures);
+  }
   const buckets = groups.map((group) => {
     const measured = measureValue(component.measure, group.records);
-    return { key: group.key, label: group.label, value: measured.value, style: measured.style };
+    return { key: group.key, label: group.label, value: measured.value, style: measured.style, ...(measured.unit ? { unit: measured.unit } : {}) };
   });
   if (component.presentation === "table") {
     return { presentation: "table", style: "value", note: note || undefined, rows: buckets };
@@ -308,6 +357,8 @@ function queryComponent(database, component, filter, now, listView) {
 function locate(database, component, filter, key, seriesKey, now) {
   if (component.presentation === "list") return [];
   const selected = selectCohort(database, component, filter, now);
+  const measures = chartMeasures(component);
+  const measure = measures.includes(seriesKey) ? seriesKey : component.measure;
   if (component.presentation === "number") return measureValue(component.measure, selected.rows).records;
   if (component.list_records) {
     const measured = measureValue(component.measure, selected.rows);
@@ -322,10 +373,64 @@ function locate(database, component, filter, key, seriesKey, now) {
   if (component.grain) {
     const bucket = enumerateBuckets(selected.range, component.grain).find((item) => item.key === key);
     if (!bucket) return [];
-    return measureValue(component.measure, selected.rows.filter((row) => inBucket(row, bucket))).records;
+    return measureValue(measure, selected.rows.filter((row) => inBucket(row, bucket))).records;
   }
   const group = capGroups(groupRows(selected.rows, component.split), component.measure, groupLimit(component)).find((item) => item.key === key);
-  return group ? measureValue(component.measure, group.records).records : [];
+  return group ? measureValue(measure, group.records).records : [];
+}
+
+function scaleOf(measure) {
+  return SCALES.find((group) => group.includes(measure)) ?? [measure];
+}
+
+function chartMeasures(component) {
+  if (component.presentation !== "bar" && component.presentation !== "line") return [component.measure];
+  const allowed = scaleOf(component.measure);
+  const measures = [component.measure];
+  for (const measure of component.measures ?? []) {
+    if (allowed.includes(measure) && !measures.includes(measure)) measures.push(measure);
+  }
+  return measures;
+}
+
+function comparedChart(component, note, slots, rowsOf, measures) {
+  const measuredAt = (measure, slot) => measureValue(measure, rowsOf(slot));
+  if (component.presentation === "line") {
+    return {
+      presentation: "line",
+      style: "value",
+      note: note || undefined,
+      series: measures.map((measure) => ({
+        key: measure,
+        label: measure,
+        points: slots.map((slot) => point(measure, rowsOf(slot), slot)),
+      })),
+    };
+  }
+  return {
+    presentation: "bar",
+    style: "value",
+    note: note || undefined,
+    buckets: slots.map((slot) => ({
+      key: slot.key,
+      label: slot.label,
+      series: measures.map((measure) => {
+        const measured = measuredAt(measure, slot);
+        return {
+          key: measure,
+          label: measure,
+          value: measured.value,
+          style: measured.style,
+          ...(measured.unit ? { unit: measured.unit } : {}),
+        };
+      }),
+    })),
+  };
+}
+
+function comparedMeasures(component) {
+  const extra = chartMeasures(component).filter((measure) => measure !== component.measure);
+  return extra.length ? { measures: extra } : {};
 }
 
 function groupLimit(component) {
@@ -335,7 +440,7 @@ function groupLimit(component) {
 function selectCohort(database, component, filter, now) {
   const range = resolveRange(filter, now);
   const notes = [];
-  if (component.measure === "failed_count") notes.push(FAILED_NOTE);
+  if (chartMeasures(component).includes("failed_count")) notes.push(FAILED_NOTE);
   if (component.measure === "unreplied_count") notes.push("不按时间筛选");
   if (filter.recipe_id && component.dataset !== "work_runs") notes.push("链路筛选不作用在这个组件上");
   const rows = loadRows(database, component.dataset).filter((row) => {
@@ -354,7 +459,9 @@ function selectCohort(database, component, filter, now) {
 function loadRows(database, dataset) {
   if (dataset === "work_runs") {
     return database.prepare(`
-      SELECT r.id, r.recipe_id, r.executor_type, r.trigger_kind, r.status, r.created_at, c.source AS channel
+      SELECT r.id, r.recipe_id, r.executor_type, r.trigger_kind, r.status, r.created_at,
+             r.uncached_input_tokens, r.cache_read_tokens, r.cache_write_tokens, r.output_tokens,
+             c.source AS channel
       FROM work_runs r
       LEFT JOIN work_items i ON i.id = r.work_item_id
       LEFT JOIN conversations c ON c.thread_id = i.thread_id
@@ -382,6 +489,12 @@ function measureValue(measure, rows) {
   if (measure === "run_count" || measure === "inbound_count" || measure === "unreplied_count") {
     return counted(rows);
   }
+  if (
+    measure === "uncached_input_tokens"
+    || measure === "cache_read_tokens"
+    || measure === "cache_write_tokens"
+    || measure === "output_tokens"
+  ) return sumTokens(rows, measure);
   if (measure === "failed_count") return counted(rows.filter((row) => row.status === "failed"));
   if (measure === "unanswered_count") {
     return counted(rows.filter((row) => row.first_response_ms == null));
@@ -399,6 +512,22 @@ function measureValue(measure, rows) {
 
 function counted(rows) {
   return { value: rows.length, style: rows.length === 0 ? "zero" : "value", records: rows };
+}
+
+function attributesOf(raw) {
+  if (!raw) return {};
+  try {
+    const value = JSON.parse(raw);
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+function sumTokens(rows, field) {
+  const present = rows.filter((row) => Number.isInteger(row[field]) && row[field] >= 0);
+  if (!present.length) return { value: null, style: "empty", records: [] };
+  return { value: present.reduce((sum, row) => sum + row[field], 0), style: "value", records: present };
 }
 
 function groupRows(rows, dimension) {
@@ -447,15 +576,22 @@ function byScore(left, right) {
 
 function point(measure, rows, bucket) {
   const measured = measureValue(measure, rows);
-  return { key: bucket.key, label: bucket.label, value: measured.value, style: measured.style };
+  return {
+    key: bucket.key,
+    label: bucket.label,
+    value: measured.value,
+    style: measured.style,
+    ...(measured.unit ? { unit: measured.unit } : {}),
+  };
 }
 
-function finish(component, style, value, note) {
+function finish(component, style, value, note, unit) {
   return {
     presentation: component.presentation,
     style,
     value,
     ...(note ? { note } : {}),
+    ...(unit ? { unit } : {}),
   };
 }
 
@@ -577,11 +713,21 @@ function validateComponent(component, seen) {
     if (component.split || component.grain || component.list_records) throw new BoardError("分页列表不能拆分或分桶");
     if (component.sort && !LIST_SORTS.includes(component.sort)) throw new BoardError("分页列表的排序不存在");
     if (component.source != null && typeof component.source !== "string") throw new BoardError("分页列表的渠道不合法");
+    checkColumns(component.columns);
+    if (component.page_size != null && !LIST_PAGE_SIZES.includes(component.page_size)) {
+      throw new BoardError("分页列表的每页条数只能是 10、20、50 或 100");
+    }
+    if (component.base_columns != null) {
+      if (!Array.isArray(component.base_columns) || component.base_columns.some((key) => !LIST_BASE_COLUMNS.includes(key))) {
+        throw new BoardError("分页列表的列不合法");
+      }
+    }
     checkStatuses(component.item_statuses, LIST_ITEM_STATUSES, "编排状态");
     checkStatuses(component.run_statuses, LIST_RUN_STATUSES, "最近运行状态");
     return;
   }
   if (!MEASURES[component.dataset]?.includes(component.measure)) throw new BoardError("指标不属于这个数据集");
+  checkMeasures(component);
   if (component.split && !DIMENSIONS[component.dataset]?.includes(component.split)) throw new BoardError("拆分维度不存在");
   if (component.list_records && component.presentation !== "table") throw new BoardError("只有表可以列出记录");
   if (component.list_records && component.split) throw new BoardError("列出记录时不能再拆分");
@@ -599,6 +745,40 @@ function validateComponent(component, seen) {
   if (component.presentation === "table" && component.grain) throw new BoardError("表不能按时间粒度");
   if (component.presentation === "table" && !component.split && !component.list_records) {
     throw new BoardError("表要有拆分，或列出记录");
+  }
+}
+
+function checkMeasures(component) {
+  if (component.measures == null) return;
+  if (!Array.isArray(component.measures)) throw new BoardError("对比的指标不合法");
+  if (component.presentation !== "bar" && component.presentation !== "line") {
+    if (component.measures.length > 0) throw new BoardError("只有柱状图和折线图可以对比多个指标");
+    return;
+  }
+  const allowed = scaleOf(component.measure);
+  const seen = new Set();
+  for (const measure of component.measures) {
+    if (measure === component.measure) continue;
+    if (typeof measure !== "string" || !allowed.includes(measure) || seen.has(measure)) {
+      throw new BoardError("对比的指标不在同一类");
+    }
+    seen.add(measure);
+  }
+  if (seen.size > 3) throw new BoardError("一张图最多对比 4 个指标");
+  if (component.presentation === "line" && component.split && seen.size > 0) {
+    throw new BoardError("对比多个指标时折线不能再拆分");
+  }
+}
+
+function checkColumns(value) {
+  if (value == null) return;
+  if (!Array.isArray(value) || value.length > 8) throw new BoardError("分页列表的字段不合法");
+  const seen = new Set();
+  for (const key of value) {
+    if (typeof key !== "string" || !ATTRIBUTE_KEY.test(key) || seen.has(key)) {
+      throw new BoardError("分页列表的字段不合法");
+    }
+    seen.add(key);
   }
 }
 
@@ -622,11 +802,17 @@ function normalizeComponent(component) {
     presentation: component.presentation,
     ...(component.split ? { split: component.split } : {}),
     ...(component.grain ? { grain: component.grain } : {}),
+    ...comparedMeasures(component),
     ...(component.list_records ? { list_records: true } : {}),
     ...(component.presentation === "list"
       ? {
           sort: component.sort || "last_activity",
           ...(component.source ? { source: component.source } : {}),
+          ...(component.columns?.length ? { columns: component.columns } : {}),
+          ...(component.page_size && component.page_size !== LIST_PAGE ? { page_size: component.page_size } : {}),
+          ...(Array.isArray(component.base_columns)
+            ? { base_columns: LIST_BASE_COLUMNS.filter((key) => component.base_columns.includes(key)) }
+            : {}),
           ...(component.in_range ? { in_range: true } : {}),
           ...(component.item_statuses?.length ? { item_statuses: pickStatuses(component.item_statuses, LIST_ITEM_STATUSES) } : {}),
           ...(component.run_statuses?.length ? { run_statuses: pickStatuses(component.run_statuses, LIST_RUN_STATUSES) } : {}),

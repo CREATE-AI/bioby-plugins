@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-const SCHEMA_VERSION = "1";
+const SCHEMA_VERSION = "2";
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 
 const SCHEMA = `
@@ -27,6 +27,7 @@ const SCHEMA = `
     display_name TEXT,
     source TEXT,
     last_activity_at TEXT,
+    attributes_json TEXT,
     first_inbound_at TEXT,
     first_response_at TEXT,
     first_response_ms INTEGER,
@@ -51,6 +52,15 @@ const SCHEMA = `
     status TEXT,
     created_at TEXT,
     updated_at TEXT,
+    result_summary TEXT,
+    input_tokens INTEGER,
+    uncached_input_tokens INTEGER,
+    cache_read_tokens INTEGER,
+    cache_write_tokens INTEGER,
+    output_tokens INTEGER,
+    cost_amount TEXT,
+    cost_currency TEXT,
+    model TEXT,
     ended_at TEXT,
     ended_at_approximate INTEGER NOT NULL DEFAULT 0
   );
@@ -83,6 +93,7 @@ export function openStore(path) {
     database.exec(SCHEMA);
     writeMeta(database, "schema_version", SCHEMA_VERSION);
   }
+  ensureRunTokenColumns(database);
   return {
     database,
     apply(change, options = {}) {
@@ -98,6 +109,13 @@ export function openStore(path) {
       writeMeta(database, key, value);
     },
   };
+}
+
+function ensureRunTokenColumns(database) {
+  const names = new Set(database.prepare("PRAGMA table_info(work_runs)").all().map((row) => row.name));
+  for (const name of ["uncached_input_tokens", "cache_read_tokens", "cache_write_tokens"]) {
+    if (!names.has(name)) database.exec(`ALTER TABLE work_runs ADD COLUMN ${name} INTEGER`);
+  }
 }
 
 function reset(database) {
@@ -173,18 +191,37 @@ function applyConversation(database, change, record) {
     return;
   }
   database.prepare(`
-    INSERT INTO conversations (thread_id, display_name, source, last_activity_at)
-    VALUES (?, ?, ?, ?)
+    INSERT INTO conversations (thread_id, display_name, source, last_activity_at, attributes_json)
+    VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(thread_id) DO UPDATE SET
       display_name = excluded.display_name,
       source = excluded.source,
-      last_activity_at = excluded.last_activity_at
+      last_activity_at = excluded.last_activity_at,
+      attributes_json = excluded.attributes_json
   `).run(
     change.record_id,
     record.display_name ?? null,
     record.source ?? null,
     record.last_activity_at ?? null,
+    attributesJson(record.attributes),
   );
+}
+
+function attributesJson(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const attributes = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === "string" && item.trim()) attributes[key] = item.trim();
+  }
+  return Object.keys(attributes).length ? JSON.stringify(attributes) : null;
+}
+
+function tokenCount(value) {
+  return Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+function textOrNull(value) {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
 function applyRun(database, change, record, fromSnapshot) {
@@ -215,8 +252,9 @@ function applyRun(database, change, record, fromSnapshot) {
   database.prepare(`
     INSERT INTO work_runs (
       id, work_item_id, recipe_id, executor_type, trigger_kind, status,
-      created_at, updated_at, ended_at, ended_at_approximate
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      created_at, updated_at, result_summary, uncached_input_tokens, cache_read_tokens,
+      cache_write_tokens, output_tokens, ended_at, ended_at_approximate
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       work_item_id = excluded.work_item_id,
       recipe_id = excluded.recipe_id,
@@ -225,6 +263,11 @@ function applyRun(database, change, record, fromSnapshot) {
       status = excluded.status,
       created_at = excluded.created_at,
       updated_at = excluded.updated_at,
+      result_summary = excluded.result_summary,
+      uncached_input_tokens = excluded.uncached_input_tokens,
+      cache_read_tokens = excluded.cache_read_tokens,
+      cache_write_tokens = excluded.cache_write_tokens,
+      output_tokens = excluded.output_tokens,
       ended_at = excluded.ended_at,
       ended_at_approximate = excluded.ended_at_approximate
   `).run(
@@ -236,6 +279,11 @@ function applyRun(database, change, record, fromSnapshot) {
     status,
     record.created_at ?? null,
     record.updated_at ?? null,
+    textOrNull(record.result_summary),
+    tokenCount(record.uncached_input_tokens),
+    tokenCount(record.cache_read_tokens),
+    tokenCount(record.cache_write_tokens),
+    tokenCount(record.output_tokens),
     endedAt,
     approximate,
   );
