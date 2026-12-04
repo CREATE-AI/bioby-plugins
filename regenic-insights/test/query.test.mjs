@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { openBoards } from "../src/boards.mjs";
 import { builtinBoards } from "../src/boards.mjs";
-import { BoardError, queryBoard, queryDetail, recipeSummary } from "../src/query.mjs";
+import { BoardError, queryBoard, queryDetail, queryList, recipeSummary } from "../src/query.mjs";
 import { openStore } from "../src/store.mjs";
 
 const now = new Date("2026-12-03T12:00:00.000Z");
@@ -151,6 +151,83 @@ test("ranges that need too many buckets are rejected, not truncated", () => {
     assert.throws(() => queryBoard(store.database, board, now), BoardError);
     const monthly = { ...board, components: [{ ...board.components[0], grain: "month" }] };
     assert.equal(component(queryBoard(store.database, monthly, now), "daily").buckets.length, 24);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the orchestration list pages conversations with their latest work item and run", () => {
+  const { store, root } = tempStore();
+  try {
+    let seq = 1;
+    for (let index = 0; index < 25; index += 1) {
+      const at = new Date(Date.UTC(2026, 11, 1, 0, index)).toISOString();
+      store.apply({
+        seq: String(seq++),
+        kind: "conversation",
+        op: "upsert",
+        record_id: `crm-delivery:${index}`,
+        at,
+        record: { display_name: `订单 ${index}`, source: index < 22 ? "crm-delivery" : "feishu", last_activity_at: at },
+      });
+    }
+    store.apply({
+      seq: String(seq++),
+      kind: "work_item",
+      op: "upsert",
+      record_id: "item-a",
+      at: "2026-12-01T01:00:00.000Z",
+      record: { thread_id: "crm-delivery:3", recipe_id: "recipe-1", status: "running", created_at: "2026-12-01T01:00:00.000Z", updated_at: "2026-12-01T01:00:00.000Z" },
+    });
+    store.apply({ ...run("run-old", "failed", "2026-12-01T01:01:00.000Z", String(seq++)), record_id: "run-old", record: { ...run("x", "failed", "2026-12-01T01:01:00.000Z", "0").record, work_item_id: "item-a" } });
+    store.apply({ ...run("run-new", "completed", "2026-12-01T01:02:00.000Z", String(seq++)), record_id: "run-new", record: { ...run("x", "completed", "2026-12-01T01:02:00.000Z", "0").record, work_item_id: "item-a" } });
+    const board = {
+      id: "orders",
+      title: "订单",
+      builtin: false,
+      filter: { range: { kind: "relative", preset: "today" }, timezone: "UTC" },
+      components: [{ id: "list", title: "订单", dataset: "conversations", measure: "orchestration", presentation: "list", source: "crm-delivery" }],
+      layout: [{ component_id: "list", x: 0, y: 0, w: 12, h: 8 }],
+    };
+    const first = component(queryBoard(store.database, board, now), "list");
+    assert.equal(first.total, 22);
+    assert.equal(first.rows.length, 20);
+    assert.equal(first.rows[0].key, "crm-delivery:21");
+    const second = queryList(store.database, board, { component_id: "list", offset: 20 }, now);
+    assert.deepEqual(second.rows.map((row) => row.key), ["crm-delivery:1", "crm-delivery:0"]);
+    assert.equal(queryList(store.database, board, { component_id: "list", offset: 999 }, now).offset, 20);
+    const byRun = queryList(store.database, {
+      ...board,
+      components: [{ ...board.components[0], sort: "last_run" }],
+    }, { component_id: "list", offset: 0 }, now);
+    assert.equal(byRun.rows[0].key, "crm-delivery:3");
+    assert.equal(byRun.rows[0].item_status, "running");
+    assert.equal(byRun.rows[0].run_status, "completed");
+    const inRecipe = queryList(store.database, {
+      ...board,
+      filter: { ...board.filter, recipe_id: "recipe-1" },
+    }, { component_id: "list" }, now);
+    assert.equal(inRecipe.total, 1);
+    assert.equal(component(queryBoard(store.database, { ...board, components: [{ ...board.components[0], in_range: true }] }, now), "list").total, 0);
+    const filtered = (extra, filters) => queryList(store.database, {
+      ...board,
+      components: [{ ...board.components[0], ...extra }],
+    }, { component_id: "list", filters }, now);
+    assert.deepEqual(filtered({ item_statuses: ["running"] }).rows.map((row) => row.key), ["crm-delivery:3"]);
+    assert.equal(filtered({ item_statuses: ["none"] }).total, 21);
+    assert.deepEqual(filtered({ run_statuses: ["completed"] }).rows.map((row) => row.key), ["crm-delivery:3"]);
+    assert.equal(filtered({ run_statuses: ["failed"] }).total, 0);
+    assert.equal(filtered({ unreplied_only: true }).total, 0);
+    assert.deepEqual(filtered({}, { title: "订单 1" }).rows.map((row) => row.key).sort(), [
+      "crm-delivery:1", "crm-delivery:10", "crm-delivery:11", "crm-delivery:12", "crm-delivery:13",
+      "crm-delivery:14", "crm-delivery:15", "crm-delivery:16", "crm-delivery:17", "crm-delivery:18", "crm-delivery:19",
+    ]);
+    assert.equal(filtered({}, { title: "crm-delivery" }).total, 0);
+    assert.deepEqual(filtered({}, { item_status: "running" }).rows.map((row) => row.key), ["crm-delivery:3"]);
+    assert.equal(filtered({}, { activity_on: "2026-12-01" }).total, 22);
+    assert.equal(filtered({}, { activity_on: "2026-12-02" }).total, 0);
+    assert.throws(() => filtered({ item_statuses: ["bogus"] }), BoardError);
+    assert.throws(() => queryBoard(store.database, { ...board, components: [{ ...board.components[0], presentation: "table" }] }, now), BoardError);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

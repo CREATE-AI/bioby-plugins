@@ -3,7 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import { catalog } from "./catalog.mjs";
 import { openBoards } from "./boards.mjs";
-import { BoardError, queryBoard, queryDetail, recipeSummary } from "./query.mjs";
+import { BoardError, queryBoard, queryDetail, queryList, recipeSummary } from "./query.mjs";
 import { openStore } from "./store.mjs";
 import { pageHtml } from "./page.mjs";
 
@@ -102,6 +102,27 @@ const server = createServer(async (request, response) => {
         return;
       }
       send(response, 200, queryDetail(store.database, board, body));
+      return;
+    }
+    if (request.method === "POST" && url.pathname === "/api/list") {
+      if (state.rebuilding) {
+        send(response, 200, { rebuilding: true, rows: [], total: 0, offset: 0, limit: 20 });
+        return;
+      }
+      const body = JSON.parse(await readBody(request));
+      const board = body.components ? body : boards.get(body.board_id);
+      if (!board) {
+        send(response, 404, { error: "看板不存在" });
+        return;
+      }
+      send(response, 200, queryList(store.database, board, body));
+      return;
+    }
+    if (request.method === "GET" && url.pathname === "/api/sources") {
+      send(response, 200, store.database
+        .prepare(`SELECT DISTINCT source FROM conversations WHERE source IS NOT NULL AND source != '' ORDER BY source`)
+        .all()
+        .map((row) => row.source));
       return;
     }
     if (request.method === "GET" && url.pathname === "/summary/recipe") {

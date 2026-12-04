@@ -1,4 +1,16 @@
-import { ADDITIVE, DIMENSIONS, ENUMS, FAILED_NOTE, MEASURES } from "./catalog.mjs";
+import {
+  ADDITIVE,
+  DIMENSIONS,
+  ENUMS,
+  FAILED_NOTE,
+  LIST_ITEM_STATUSES,
+  LIST_MEASURE,
+  LIST_RUN_STATUSES,
+  LIST_SORTS,
+  MEASURES,
+} from "./catalog.mjs";
+
+const LIST_PAGE = 20;
 
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 
@@ -129,7 +141,105 @@ export function recipeSummary(database, recipeId, timezone, now = new Date()) {
   };
 }
 
+export function queryList(database, board, body, now = new Date()) {
+  const valid = validateBoard(board);
+  const component = valid.components.find((item) => item.id === body.component_id);
+  if (!component) throw new BoardError("组件不存在", 404);
+  if (component.presentation !== "list") throw new BoardError("这个组件不是分页列表");
+  return listPage(database, component, valid.filter, now, body.offset, columnFilters(body.filters));
+}
+
+function columnFilters(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const text = (value) => (typeof value === "string" ? value.trim().slice(0, 100) : "");
+  const activity = text(raw.activity_on);
+  return {
+    title: text(raw.title),
+    source: text(raw.source),
+    item_status: LIST_ITEM_STATUSES.includes(raw.item_status) ? raw.item_status : "",
+    run_status: LIST_RUN_STATUSES.includes(raw.run_status) ? raw.run_status : "",
+    activity_on: /^\d{4}-\d{2}-\d{2}$/.test(activity) ? activity : "",
+  };
+}
+
+function listPage(database, component, filter, now, offset, filters = {}) {
+  const rows = listRows(database, component, filter, now, filters);
+  const total = rows.length;
+  const last = Math.max(0, Math.floor((total - 1) / LIST_PAGE) * LIST_PAGE);
+  const start = Math.min(last, Math.max(0, Math.floor((Number(offset) || 0) / LIST_PAGE) * LIST_PAGE));
+  return {
+    presentation: "list",
+    style: total === 0 ? "zero" : "value",
+    total,
+    offset: start,
+    limit: LIST_PAGE,
+    rows: rows.slice(start, start + LIST_PAGE),
+  };
+}
+
+function listRows(database, component, filter, now, filters = {}) {
+  const range = resolveRange(filter, now);
+  const includes = (value, needle) => String(value ?? "").toLocaleLowerCase().includes(needle.toLocaleLowerCase());
+  const items = new Map();
+  for (const item of database.prepare(`SELECT id, thread_id, recipe_id, status, updated_at FROM work_items`).all()) {
+    if (!item.thread_id || (filter.recipe_id && item.recipe_id !== filter.recipe_id)) continue;
+    const known = items.get(item.thread_id);
+    if (!known || String(item.updated_at) > String(known.updated_at)) items.set(item.thread_id, item);
+  }
+  const runs = new Map();
+  for (const run of database.prepare(`SELECT id, work_item_id, status, created_at FROM work_runs`).all()) {
+    const known = runs.get(run.work_item_id);
+    if (!known || String(run.created_at) > String(known.created_at)) runs.set(run.work_item_id, run);
+  }
+  const rows = database.prepare(`
+    SELECT thread_id, display_name, source, last_activity_at, is_unreplied FROM conversations
+  `).all().flatMap((row) => {
+    const source = row.source ?? "";
+    if (filter.channel && source !== filter.channel) return [];
+    if (component.source && source !== component.source) return [];
+    if (component.in_range && !(row.last_activity_at >= range.from && row.last_activity_at < range.to)) return [];
+    if (component.unreplied_only && row.is_unreplied !== 1) return [];
+    const item = items.get(row.thread_id);
+    if (filter.recipe_id && !item) return [];
+    const run = item ? runs.get(item.id) : undefined;
+    if (component.item_statuses && !component.item_statuses.includes(item?.status ?? "none")) return [];
+    if (component.run_statuses && !component.run_statuses.includes(run?.status ?? "none")) return [];
+    const title = row.display_name || row.thread_id;
+    if (filters.title && !includes(title, filters.title)) return [];
+    if (filters.source && source !== filters.source) return [];
+    if (filters.item_status && (item?.status ?? "none") !== filters.item_status) return [];
+    if (filters.run_status && (run?.status ?? "none") !== filters.run_status) return [];
+    if (filters.activity_on) {
+      if (!row.last_activity_at) return [];
+      const parts = zonedParts(new Date(row.last_activity_at), range.timezone);
+      if (`${parts.year}-${parts.month}-${parts.day}` !== filters.activity_on) return [];
+    }
+    return [{
+      key: row.thread_id,
+      target: "thread",
+      record_id: row.thread_id,
+      label: row.display_name || row.thread_id,
+      source,
+      last_activity_at: row.last_activity_at ?? null,
+      unreplied: row.is_unreplied === 1,
+      item_status: item?.status ?? null,
+      run_id: run?.id ?? null,
+      run_status: run?.status ?? null,
+      run_at: run?.created_at ?? null,
+    }];
+  });
+  const byActivity = (left, right) =>
+    String(right.last_activity_at ?? "").localeCompare(String(left.last_activity_at ?? "")) ||
+    String(left.key).localeCompare(String(right.key));
+  if (component.sort === "last_run") {
+    return rows.sort((left, right) =>
+      String(right.run_at ?? "").localeCompare(String(left.run_at ?? "")) || byActivity(left, right));
+  }
+  return rows.sort(byActivity);
+}
+
 function queryComponent(database, component, filter, now) {
+  if (component.presentation === "list") return listPage(database, component, filter, now, 0);
   const selected = selectCohort(database, component, filter, now);
   const note = selected.notes.join(" ");
   if (component.presentation === "number") {
@@ -190,6 +300,7 @@ function queryComponent(database, component, filter, now) {
 }
 
 function locate(database, component, filter, key, seriesKey, now) {
+  if (component.presentation === "list") return [];
   const selected = selectCohort(database, component, filter, now);
   if (component.presentation === "number") return measureValue(component.measure, selected.rows).records;
   if (component.list_records) {
@@ -453,6 +564,17 @@ function addGrain(cursor, grain) {
 function validateComponent(component, seen) {
   if (!component?.id || seen.has(component.id)) throw new BoardError("组件 id 重复或缺失");
   seen.add(component.id);
+  if (component.presentation === "list" || component.measure === LIST_MEASURE) {
+    if (component.presentation !== "list" || component.dataset !== "conversations" || component.measure !== LIST_MEASURE) {
+      throw new BoardError("分页列表只能列会话和它的编排状态");
+    }
+    if (component.split || component.grain || component.list_records) throw new BoardError("分页列表不能拆分或分桶");
+    if (component.sort && !LIST_SORTS.includes(component.sort)) throw new BoardError("分页列表的排序不存在");
+    if (component.source != null && typeof component.source !== "string") throw new BoardError("分页列表的渠道不合法");
+    checkStatuses(component.item_statuses, LIST_ITEM_STATUSES, "编排状态");
+    checkStatuses(component.run_statuses, LIST_RUN_STATUSES, "最近运行状态");
+    return;
+  }
   if (!MEASURES[component.dataset]?.includes(component.measure)) throw new BoardError("指标不属于这个数据集");
   if (component.split && !DIMENSIONS[component.dataset]?.includes(component.split)) throw new BoardError("拆分维度不存在");
   if (component.list_records && component.presentation !== "table") throw new BoardError("只有表可以列出记录");
@@ -474,6 +596,17 @@ function validateComponent(component, seen) {
   }
 }
 
+function checkStatuses(value, known, label) {
+  if (value == null) return;
+  if (!Array.isArray(value) || value.some((status) => !known.includes(status))) {
+    throw new BoardError(`分页列表的${label}筛选不合法`);
+  }
+}
+
+function pickStatuses(value, known) {
+  return known.filter((status) => value?.includes(status));
+}
+
 function normalizeComponent(component) {
   return {
     id: component.id,
@@ -484,6 +617,16 @@ function normalizeComponent(component) {
     ...(component.split ? { split: component.split } : {}),
     ...(component.grain ? { grain: component.grain } : {}),
     ...(component.list_records ? { list_records: true } : {}),
+    ...(component.presentation === "list"
+      ? {
+          sort: component.sort || "last_activity",
+          ...(component.source ? { source: component.source } : {}),
+          ...(component.in_range ? { in_range: true } : {}),
+          ...(component.item_statuses?.length ? { item_statuses: pickStatuses(component.item_statuses, LIST_ITEM_STATUSES) } : {}),
+          ...(component.run_statuses?.length ? { run_statuses: pickStatuses(component.run_statuses, LIST_RUN_STATUSES) } : {}),
+          ...(component.unreplied_only ? { unreplied_only: true } : {}),
+        }
+      : {}),
   };
 }
 

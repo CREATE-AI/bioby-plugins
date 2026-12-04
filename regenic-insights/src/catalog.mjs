@@ -12,6 +12,11 @@ export const DIMENSIONS = {
   messages: ["direction"],
 };
 
+export const LIST_MEASURE = "orchestration";
+export const LIST_SORTS = ["last_activity", "last_run"];
+export const LIST_ITEM_STATUSES = ["none", "open", "running", "waiting_human", "done", "failed", "skipped"];
+export const LIST_RUN_STATUSES = ["none", "running", "waiting_human", "completed", "failed", "cancelled"];
+
 export const ADDITIVE = new Set([
   "run_count",
   "failed_count",
@@ -53,7 +58,7 @@ export function catalog() {
       measures: MEASURES[dataset],
     })),
     measures,
-    presentations: ["number", "bar", "line", "pie", "table"],
+    presentations: ["number", "bar", "line", "pie", "table", "list"],
     grains: ["day", "week", "month"],
   };
 }

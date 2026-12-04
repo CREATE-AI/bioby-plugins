@@ -137,7 +137,7 @@ export REGENIC_EXTENSION_DIR="$HOME/Documents/git/bioby-plugins"
 - **终态：** `completed`、`failed`、`cancelled` 是终态。`failed` 算失败。`running`、`waiting_human` 不是终态，不进入失败率的分母。不认识的状态值算「其他」：既不是失败，也不进入分母。
 - **基线类字段**（如 `over_baseline`）在运行进入终态时计算并写下，之后不重算，历史区间不会因为新数据改写。首版不提供，见第 7.8 节。
 
-数据从变更流开始记录的那一刻起才完整。快照只能给出当前状态，状态历史从首次启用开始积累。分析库重建会丢掉已积累的状态历史，起点随之改为重建完成的时间。页面上标明「状态历史从某日起记录」。
+数据从变更流开始记录的那一刻起才完整。快照只能给出当前状态，状态历史从首次启用开始积累。分析库重建会丢掉已积累的状态历史，起点随之改为重建完成的时间。现在上屏的指标都用当前快照，页面不写「状态历史从某日起记录」。等第 7.8 节的指标出现时，由那个组件自己说明记录起点。
 
 ### 6.3 新鲜度
 
@@ -203,7 +203,7 @@ export REGENIC_EXTENSION_DIR="$HOME/Documents/git/bioby-plugins"
 
 按粒度画出的横轴是连续的：所选区间里的每一个日、周或月都有一桶。桶的起点按看板时区取，周从周一开始。半开区间只统计落在 `from` 与 `to` 之间的记录，不满一桶的也只算这段。次数在空桶里为 0。失败率、中位数、P90 在该桶没有样本时为空。一个组件最多 400 桶；超过时整个看板查询被拒绝，提示缩短区间或换更粗的粒度，不截断。
 
-第 7.2 节这些指标用的是快照里的当前记录，范围早于首次启用不因此变成「没有数据」。`not_recorded` 只给第 7.8 节那些依赖状态历史的指标：桶早于开始记录状态历史的那一天时用它。页面另有一句「状态历史从某日起记录」，不代替这三种样式。
+第 7.2 节这些指标用的是快照里的当前记录，范围早于首次启用不因此变成「没有数据」。`not_recorded` 只给第 7.8 节那些依赖状态历史的指标：桶早于开始记录状态历史的那一天时用它。这三种样式自己说明原因，页面不再另写一句记录起点。
 
 次数为 0 用 `zero`。比值为空、或中位数没有样本，用 `empty`。依赖状态历史、且桶早于开始记录的那天，用 `not_recorded`。三者样式不同。
 
@@ -217,14 +217,20 @@ interface BoardComponent {
   title: string;
   dataset: "work_runs" | "conversations" | "messages";
   measure: string;
-  presentation: "number" | "bar" | "line" | "pie" | "table";
+  presentation: "number" | "bar" | "line" | "pie" | "table" | "list";
   split?: string;
   grain?: "day" | "week" | "month";
   list_records?: boolean;
+  sort?: "last_activity" | "last_run";
+  source?: string;
+  in_range?: boolean;
+  item_statuses?: string[];
+  run_statuses?: string[];
+  unreplied_only?: boolean;
 }
 ```
 
-`measure` 必须属于该 `dataset`。`split` 必须是该数据集的维度。`list_records` 只用于表：为真时列出记录，不能再设 `split`。违反时保存被拒绝。
+`measure` 必须属于该 `dataset`。分页列表例外：`dataset` 固定为 `conversations`，`measure` 固定为 `orchestration`，只能带 `sort`、`source`、`in_range`、`item_statuses`、`run_statuses`、`unreplied_only`。`item_statuses` 取处理单元状态，另加 `none` 表示没有处理单元；`run_statuses` 取运行状态，另加 `none` 表示没有运行。`split` 必须是该数据集的维度。`list_records` 只用于表：为真时列出记录，不能再设 `split`。违反时保存被拒绝。
 
 | 呈现 | 必须有 | 不能有 | 画出什么 |
 | --- | --- | --- | --- |
@@ -233,6 +239,7 @@ interface BoardComponent {
 | `line` | 指标和粒度 | — | 折线。可以再加一个拆分，每个取值一条线 |
 | `pie` | 可加总的次数指标，和一个拆分 | 粒度；失败率、中位数、P90 | 扇区。各扇区是该拆分下的次数，能加总成总数 |
 | `table` | 指标，以及一个拆分，或「列出记录」 | 粒度 | 按维度汇总时，数值从高到低，最多 20 行。列出记录时不汇总：`messages` 列出消息，`conversations` 列出会话，`work_runs` 列出运行，最多 20 行 |
+| `list` | — | 拆分、粒度、列出记录 | 会话分页列表，每页 20 行，不封顶。每行是一条会话和它的编排状态：渠道、处理状态（取这条会话最近更新的处理单元）、该处理单元最近一次运行的状态和时间、最近活动时间。列表不展示链路。链路编号不是给人读的，而且一块看板通常已经按一条链路筛过，这一列要么整列相同，要么是空。会话有没有在编排，看编排状态即可。默认按最近活动倒序，`sort` 为 `last_run` 时按最近运行倒序，没有运行的排在后面。`source` 只看一个渠道，看板的渠道筛选同样生效；看板设了链路时只列在这条链路上有处理单元的会话。默认不按看板时间筛选，卡片上不写这句否定说明；`in_range` 为真时只列最近活动落在所选时间内的会话，标题旁显示「所选时间内有活动」。`item_statuses`、`run_statuses` 各自多选，不设即全部；`unreplied_only` 为真时只列当前未回复的会话。这些条件随看板保存。卡片标题就是所选渠道的名称，没有选择时为「全部渠道」，不显示「会话编排列表」。选定一个渠道后列表不再单列渠道，因为每一行都相同。其余生效的条件列在标题旁。卡片上另有按列筛选，不保存：会话只匹配列表里显示的标题，渠道、编排状态、最近运行、最近活动各自对应那一列。改条件或筛选后回到第一页。点一行打开这条会话 |
 
 柱、折线和饼按拆分取值合并时，次数指标最多画出 8 个取值，其余加总为一个扇区、一根柱或一条线，`key` 固定为 `other`。名次按数值从高到低，相同数值再按 `key` 从小到大，这样每次画出的是同一批。失败率和中位数不能并进 `other`：只画前 8 个取值，其余不出现在这张图上，整批记录仍由不拆分的那个数字代表。不认识的枚举取值，次数指标进 `other`，失败率和中位数各自单独成桶，桶名用原值。
 
@@ -389,6 +396,8 @@ interface Board {
 | POST | `/api/boards/:id/reset` | 把内置看板恢复成第 7.5 节。自建看板拒绝 |
 | POST | `/api/query` | 计算一块看板。body 为 `{ "board_id": "..." }` 时用已保存的；body 为一整块看板时试算草稿，不写入。返回每个组件的 `ComponentResult`。重建完成前不返回数字 |
 | POST | `/api/detail` | body 带 `board_id` 或同一份草稿、`component_id`、`key`，折线再带 `series_key`。返回这个 `key` 对应的明细，分页 |
+| POST | `/api/list` | body 带 `board_id` 或同一份草稿、`component_id`、`offset`，可带 `filters`。`filters` 的键是列表的列：`title`、`source`、`item_status`、`run_status`、`activity_on`。`title` 只匹配这一行显示的标题。返回分页列表的一页：`rows`、`total`、`offset`、`limit`。`offset` 超出时回到最后一页 |
+| GET | `/api/sources` | 分析库里出现过的会话渠道，给分页列表选渠道 |
 | GET | `/api/status` | 数据截至时刻、追流状态、是否正在重建 |
 | GET | `/summary/recipe` | 链路页摘要 |
 
