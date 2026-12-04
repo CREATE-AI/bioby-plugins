@@ -59,10 +59,12 @@ export interface OrderCursor {
   /** 当前状态那条用的时间。比会话里其他消息更晚，所以它留在最后。 */
   statusAt?: string;
   /**
-   * 上次写进会话的「待客户反馈」徽章。没写过是 undefined。
+   * 上次看到的待客户反馈标记本身，不是徽章是否正在显示。没见过是 undefined。
    * 第一次见到没标的订单只记下来，不补一条「已取消」。
    */
   awaitingFeedback?: boolean;
+  /** 这一轮标记已经在会话里写过「待客户反馈」。状态暂时离开徽章范围时仍留着。 */
+  awaitingAnnounced?: boolean;
 }
 
 /** 变更记录的写法版本。旧游标低于这个数时，会把 AI 内审再写一遍。 */
@@ -580,28 +582,63 @@ function tailSteps(
   return steps;
 }
 
-/** 徽章加上或去掉时各写一条。交付状态没变也写，因为这个标记不进交付状态。 */
+/**
+ * 只跟标记本身走。跟进中、砍价中才把标记写出来。
+ * 状态离开这两个值、标记还在时，不写「已取消」。真正清掉标记才写。
+ */
 function awaitingFeedbackSteps(order: OrderDoc, cursor: OrderCursor, now: string): StepDraft[] {
-  const marked = showsAwaitingCustomerFeedback(order.status, order.awaitingCustomerFeedback);
-  if (cursor.awaitingFeedback === marked) {
-    return [];
-  }
+  const flagged = order.awaitingCustomerFeedback === true;
+  const shown = showsAwaitingCustomerFeedback(order.status, flagged);
   const previous = cursor.awaitingFeedback;
-  cursor.awaitingFeedback = marked;
-  if (previous === undefined && !marked) {
-    return [];
+  const announced = cursor.awaitingAnnounced === true;
+  if (previous === undefined) {
+    cursor.awaitingFeedback = flagged;
+    cursor.awaitingAnnounced = shown;
+    return shown ? [awaitingFeedbackStep(order, cursor, true, now)] : [];
   }
+  if (previous && !flagged) {
+    cursor.awaitingFeedback = false;
+    cursor.awaitingAnnounced = false;
+    return announced ? [awaitingFeedbackStep(order, cursor, false, now)] : [];
+  }
+  if (flagged && shown && !announced) {
+    cursor.awaitingFeedback = true;
+    cursor.awaitingAnnounced = true;
+    return [awaitingFeedbackStep(order, cursor, true, now)];
+  }
+  cursor.awaitingFeedback = flagged;
+  return [];
+}
+
+function awaitingFeedbackStep(
+  order: OrderDoc,
+  cursor: OrderCursor,
+  marked: boolean,
+  now: string,
+): StepDraft {
   const at = marked
     ? order.awaitingCustomerFeedbackAt || order.updatedTime || now
     : order.updatedTime || now;
-  return [{
-    suffix: `awaiting-${marked ? "on" : "off"}-${compactTime(at)}`,
+  const suffix = freshStepSuffix(cursor, `awaiting-${marked ? "on" : "off"}-${compactTime(at)}`);
+  return {
+    suffix,
     at,
     kind: "status",
     actor: "assistant",
     speaker: "状态",
     text: marked ? `待客户反馈：${awaitingFeedbackNote(order)}` : "待客户反馈：已取消",
-  }];
+  };
+}
+
+function freshStepSuffix(cursor: OrderCursor, suffix: string): string {
+  if (!cursor.fp[suffix]) {
+    return suffix;
+  }
+  let n = 2;
+  while (cursor.fp[`${suffix}-${n}`]) {
+    n += 1;
+  }
+  return `${suffix}-${n}`;
 }
 
 function awaitingFeedbackNote(order: OrderDoc): string {
