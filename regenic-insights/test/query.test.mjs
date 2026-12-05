@@ -376,6 +376,26 @@ test("order attributes and reported run usage stay empty until present", () => {
   }
 });
 
+test("source names stay after the catalog no longer returns them", () => {
+  const { store, root } = tempStore();
+  try {
+    store.rememberSources([
+      { source: "crm-project", label: "CRM 项目", conversation_fields: [{ key: "project_name", label: "项目名称" }] },
+      { source: "", label: "忽略" },
+    ]);
+    store.rememberSources([
+      { source: "crm-project", label: "CRM 项目", conversation_fields: [{ key: "project_status", label: "项目状态" }] },
+    ]);
+    assert.deepEqual(store.sourceCatalog(), [{
+      source: "crm-project",
+      label: "CRM 项目",
+      conversation_fields: [{ key: "project_status", label: "项目状态" }],
+    }]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 function tempStore() {
   const root = mkdtempSync(join(tmpdir(), "insights-"));
   return { root, store: openStore(join(root, "insights.sqlite")) };

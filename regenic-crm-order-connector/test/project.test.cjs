@@ -125,7 +125,10 @@ test("later polls add a status message and update order lines, not project logs"
   const steps = next.records.map((record) => [record.external_id.split(":")[1], record]);
   const find = (prefix) => steps.find(([key]) => key.startsWith(prefix))?.[1];
   assert.match(recordText(find("context-")), /项目信息有更新[\s\S]*需求：新需求/);
-  assert.equal(recordSurface(find("context-")).conversation_attributes.project_status, "暂停");
+  assert.equal("conversation_attributes" in recordSurface(find("context-")), false);
+  const card = steps.find(([key]) => key === "context")?.[1];
+  assert.equal(card.operation, "revise");
+  assert.equal(recordSurface(card).conversation_attributes.project_status, "暂停");
   assert.equal(recordText(find("status-")), "项目状态：进行中 → 暂停");
   assert.equal(next.records.some((record) => record.external_id.includes(":log-")), false);
   assert.equal(find("order-a").operation, "revise");

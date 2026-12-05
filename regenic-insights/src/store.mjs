@@ -81,6 +81,11 @@ const SCHEMA = `
     created_at TEXT,
     updated_at TEXT
   );
+  CREATE TABLE source_names (
+    source TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    fields_json TEXT NOT NULL
+  );
 `;
 
 export function openStore(path) {
@@ -94,6 +99,7 @@ export function openStore(path) {
     writeMeta(database, "schema_version", SCHEMA_VERSION);
   }
   ensureRunTokenColumns(database);
+  ensureSourceNames(database);
   return {
     database,
     apply(change, options = {}) {
@@ -108,7 +114,50 @@ export function openStore(path) {
     setMeta(key, value) {
       writeMeta(database, key, value);
     },
+    rememberSources(sources) {
+      const write = database.prepare(`
+        INSERT INTO source_names (source, label, fields_json) VALUES (?, ?, ?)
+        ON CONFLICT(source) DO UPDATE SET label = excluded.label, fields_json = excluded.fields_json
+      `);
+      for (const item of sources ?? []) {
+        if (!item || typeof item.source !== "string" || !item.source.trim()) continue;
+        const fields = Array.isArray(item.conversation_fields) ? item.conversation_fields
+          : Array.isArray(item.fields) ? item.fields : [];
+        write.run(
+          item.source,
+          typeof item.label === "string" && item.label.trim() ? item.label.trim() : item.source,
+          JSON.stringify(fields.filter((field) => field && typeof field.key === "string")),
+        );
+      }
+    },
+    sourceCatalog() {
+      return database.prepare(`SELECT source, label, fields_json FROM source_names ORDER BY source`).all()
+        .map((row) => ({
+          source: row.source,
+          label: row.label || row.source,
+          conversation_fields: parseFields(row.fields_json),
+        }));
+    },
   };
+}
+
+function ensureSourceNames(database) {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS source_names (
+      source TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      fields_json TEXT NOT NULL
+    )
+  `);
+}
+
+function parseFields(raw) {
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((field) => field && typeof field.key === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 function ensureRunTokenColumns(database) {
@@ -127,6 +176,7 @@ function reset(database) {
     DROP TABLE IF EXISTS work_runs;
     DROP TABLE IF EXISTS work_run_states;
     DROP TABLE IF EXISTS deliveries;
+    DROP TABLE IF EXISTS source_names;
     DROP TABLE IF EXISTS meta;
   `);
   database.exec(SCHEMA);

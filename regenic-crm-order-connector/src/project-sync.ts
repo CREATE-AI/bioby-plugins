@@ -190,6 +190,7 @@ function infoSteps(project: ProjectInfoDoc, cursor: ProjectCursor, now: string):
   const faceFp = shortHash(JSON.stringify(face ?? {}));
   const created = project.createdTime || project.updatedTime || now;
   const attributes = face ?? (cursor.attrFp && cursor.attrFp !== faceFp ? {} : undefined);
+  const faceChanged = cursor.attrFp !== faceFp && Boolean(cursor.fp.context);
   if (!cursor.infoFp) {
     steps.push({
       suffix: "context", at: created, kind: "context", actor: "assistant", speaker: "项目", text,
@@ -204,9 +205,9 @@ function infoSteps(project: ProjectInfoDoc, cursor: ProjectCursor, now: string):
       actor: "assistant",
       speaker: "项目",
       text: `项目信息有更新\n${text}`,
-      ...(attributes ? { attributes } : {}),
     });
-  } else if (cursor.attrFp !== faceFp && cursor.fp.context) {
+  }
+  if (faceChanged) {
     steps.push({
       suffix: "context",
       at: project.updatedTime || created,
