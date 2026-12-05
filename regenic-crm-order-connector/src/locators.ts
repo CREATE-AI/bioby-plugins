@@ -41,6 +41,13 @@ export function externalId(orderId: string, step: string): string {
 export function subjectCatalog(): SubjectCatalog {
   return {
     kinds: [{ id: UNIT_KIND, label: "kind.order" }],
+    conversation_fields: [
+      { key: "delivery_status", label: "attribute.deliveryStatus" },
+      { key: "collection_status", label: "attribute.collectionStatus" },
+      { key: "creator_name", label: "attribute.creatorName" },
+      { key: "creator_url", label: "attribute.creatorUrl" },
+      { key: "selected_on", label: "attribute.selectedOn" },
+    ],
   };
 }
 

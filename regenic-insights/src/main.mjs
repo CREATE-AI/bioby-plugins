@@ -123,10 +123,15 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (request.method === "GET" && url.pathname === "/api/sources") {
+      const declared = new Map((await sourceNames()).map((item) => [item.source, item]));
       send(response, 200, store.database
         .prepare(`SELECT DISTINCT source FROM conversations WHERE source IS NOT NULL AND source != '' ORDER BY source`)
         .all()
-        .map((row) => row.source));
+        .map((row) => ({
+          source: row.source,
+          label: declared.get(row.source)?.label || row.source,
+          fields: declared.get(row.source)?.conversation_fields ?? [],
+        })));
       return;
     }
     if (request.method === "GET" && url.pathname === "/summary/recipe") {
@@ -235,6 +240,21 @@ async function readForward() {
       store.setMeta("next", next);
     }
   }
+}
+
+const names = { at: 0, sources: [] };
+
+/** Names come from the kernel's source catalog, which connectors declare. */
+async function sourceNames() {
+  if (Date.now() - names.at < 60_000) return names.sources;
+  try {
+    const body = await feed("/v1/extension/sources?locale=zh");
+    names.sources = Array.isArray(body?.sources) ? body.sources : [];
+    names.at = Date.now();
+  } catch {
+    names.at = Date.now() - 50_000;
+  }
+  return names.sources;
 }
 
 async function feed(path) {

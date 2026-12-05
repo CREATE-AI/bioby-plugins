@@ -42,6 +42,11 @@ export const deliveryLocaleTables = defineLocaleTables({
     "confirm.all.ack": "Sync every delivery-view order in this selection",
     "present.delivery": "CRM delivery orders",
     "kind.order": "Delivery order",
+    "attribute.deliveryStatus": "Delivery status",
+    "attribute.collectionStatus": "Collection status",
+    "attribute.creatorName": "Creator",
+    "attribute.creatorUrl": "Creator link",
+    "attribute.selectedOn": "Selected on",
     "probe.loaded":
       "Private delivery connector is loaded. The Regenic process must be able to reach CRM MongoDB.",
   },
@@ -85,6 +90,11 @@ export const deliveryLocaleTables = defineLocaleTables({
     "confirm.all.ack": "同步所选范围内、交付视图里的全部订单",
     "present.delivery": "CRM 交付订单",
     "kind.order": "交付订单",
+    "attribute.deliveryStatus": "交付状态",
+    "attribute.collectionStatus": "回款状态",
+    "attribute.creatorName": "达人",
+    "attribute.creatorUrl": "链接",
+    "attribute.selectedOn": "选中日期",
     "probe.loaded": "交付订单连接器已加载。跑它的这台 Regenic 必须能连上 CRM 的 MongoDB。",
   },
 });

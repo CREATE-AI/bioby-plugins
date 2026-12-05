@@ -356,7 +356,8 @@ const TYPES = [["number", "指标卡"], ["bar", "柱状图"], ["line", "折线�
 const LIST_MEASURE = "orchestration";
 const ITEM_STATUS = { open: ["待处理", ""], running: ["进行中", "run"], waiting_human: ["等人工", "wait"], done: ["已完成", "ok"], failed: ["失败", "bad"], skipped: ["已跳过", ""] };
 const RUN_STATUS = { running: ["运行中", "run"], waiting_human: ["等人工", "wait"], completed: ["成功", "ok"], failed: ["失败", "bad"], cancelled: ["已取消", ""] };
-const SOURCE_LABEL = { "crm-delivery": "CRM 交付订单", "crm-project": "CRM 项目", feishu: "飞书" };
+let SOURCE_NAMES = {};
+let FIELD_NAMES = {};
 const ITEM_FILTERS = [["none", "未编排"], ["open", "待处理"], ["running", "进行中"], ["waiting_human", "等人工"], ["done", "已完成"], ["failed", "失败"], ["skipped", "已跳过"]];
 const RUN_FILTERS = [["none", "没有运行"], ["running", "运行中"], ["waiting_human", "等人工"], ["completed", "成功"], ["failed", "失败"], ["cancelled", "已取消"]];
 const listOffsets = {};
@@ -411,7 +412,45 @@ let queryToken = 0;
 
 function meta(measure) { return MEASURES.filter(function (row) { return row[0] === measure; })[0]; }
 function labelOf(measure) { const row = meta(measure); return row ? row[1] : measure === LIST_MEASURE ? "会话编排列表" : measure; }
-function sourceLabel(source) { return SOURCE_LABEL[source] || source || "—"; }
+function sourceLabel(source) { return SOURCE_NAMES[source] || source || "—"; }
+function declaredFields(source) { return FIELD_NAMES[source] || []; }
+function fieldLabel(source, key) {
+  const found = declaredFields(source).filter(function (field) { return field.key === key; })[0];
+  return (found && found.label) || key;
+}
+function orderFields(source, fields) {
+  const order = declaredFields(source).map(function (field) { return field.key; });
+  const rank = function (key) { const at = order.indexOf(key); return at < 0 ? order.length : at; };
+  return fields.slice().sort(function (left, right) {
+    return rank(left.key) - rank(right.key) || (left.key < right.key ? -1 : left.key > right.key ? 1 : 0);
+  });
+}
+async function loadNames() {
+  const result = await api("/api/sources");
+  const list = Array.isArray(result) ? result : [];
+  const sourceNames = {};
+  const fieldNames = {};
+  list.forEach(function (item) {
+    if (!item || !item.source) return;
+    if (item.label) sourceNames[item.source] = item.label;
+    fieldNames[item.source] = Array.isArray(item.fields) ? item.fields : [];
+  });
+  SOURCE_NAMES = sourceNames;
+  FIELD_NAMES = fieldNames;
+  return list.map(function (item) { return item.source; }).filter(Boolean);
+}
+function namedSplit(component, data) {
+  if (!data || (component.split !== "source" && component.split !== "channel")) return data;
+  const rename = function (item) {
+    if (!item || !item.key || item.key === "other" || item.key === "(空)") return item;
+    return Object.assign({}, item, { label: sourceLabel(item.key) });
+  };
+  const named = Object.assign({}, data);
+  if (Array.isArray(data.buckets)) named.buckets = data.buckets.map(rename);
+  if (Array.isArray(data.series)) named.series = data.series.map(rename);
+  if (Array.isArray(data.rows) && !component.list_records) named.rows = data.rows.map(rename);
+  return named;
+}
 function listScope(component) {
   return (component && component.source) || (current && current.filter && current.filter.channel) || "";
 }
@@ -514,6 +553,7 @@ async function boot() {
   const wanted = (current && current.id) || params.get("board") || "automation";
   current = boards.filter(function (board) { return board.id === wanted; })[0] || boards[0];
   if (urlRecipe && !current.filter.recipe_id) current.filter.recipe_id = urlRecipe;
+  sources = await loadNames();
   paintChrome();
   await query();
 }
@@ -700,7 +740,7 @@ function cardHtml(component, data, withTools) {
     : "";
   const heading = component.presentation === "list" ? listHeading(component) : (component.title || labelOf(component.measure));
   return '<header class="head"><h3>' + esc(heading) + "</h3>" + list + tools + "</header>" +
-    '<div class="body">' + chartHtml(component, data) + "</div>" +
+    '<div class="body">' + chartHtml(component, namedSplit(component, data)) + "</div>" +
     (data.note ? '<p class="note">' + ICON.info + "<span>" + esc(data.note) + "</span></p>" : "") +
     (withTools ? '<span class="resize" title="拖动调整大小"></span>' : "");
 }
@@ -920,12 +960,13 @@ function listColumns(component, data) {
   const oneChannel = Boolean(listScope(component));
   const shown = shownBase(component);
   const present = {};
-  (data.fields || []).forEach(function (field) { present[field.key] = field.label || field.key; });
+  const scope = listScope(component);
+  (data.fields || []).forEach(function (field) { present[field.key] = fieldLabel(scope, field.key); });
   const attributes = (component.columns || []).filter(function (key) { return present[key]; }).map(function (key) {
     return {
       key: key,
       label: present[key],
-      width: key.slice(-4) === "_url" ? "180px" : "120px",
+      width: "140px",
       cell: function (row) { return softCell((row.attributes || {})[key]); }
     };
   });
@@ -1402,9 +1443,11 @@ async function paintSources() {
   };
   fill();
   if (sources) return;
-  const result = await api("/api/sources");
-  sources = Array.isArray(result) ? result : [];
-  if (draftComponent && draftComponent.presentation === "list") fill();
+  sources = await loadNames();
+  if (draftComponent && draftComponent.presentation === "list") {
+    fill();
+    paintFields();
+  }
 }
 $("#d-lsource").onchange = function (event) {
   if (event.target.value) draftComponent.source = event.target.value;
@@ -1438,7 +1481,7 @@ async function paintFields() {
       else if (!fields.length) html += '<span class="empty">这个渠道还没有自己的字段</span>';
       else html += fields.map(function (field) {
         return '<label class="toggle"><input type="checkbox" data-attr="' + esc(field.key) + '"' +
-          (chosen.indexOf(field.key) >= 0 ? " checked" : "") + ">" + esc(field.label || field.key) + "</label>";
+          (chosen.indexOf(field.key) >= 0 ? " checked" : "") + ">" + esc(fieldLabel(source, field.key)) + "</label>";
       }).join("");
     }
     box.innerHTML = html;
@@ -1470,7 +1513,7 @@ async function paintFields() {
   if (!source) return;
   const result = await api("/api/attributes?source=" + encodeURIComponent(source));
   if (ticket !== fieldTicket || !draftComponent || listScope(draftComponent) !== source) return;
-  render(Array.isArray(result) ? result : [], false);
+  render(orderFields(source, Array.isArray(result) ? result : []), false);
 }
 document.querySelectorAll("#d-lsort button").forEach(function (button) {
   button.onclick = function () { draftComponent.sort = button.dataset.v; paintDrawer(); };

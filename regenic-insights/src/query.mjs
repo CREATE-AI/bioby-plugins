@@ -15,13 +15,6 @@ import {
 const LIST_PAGE = 20;
 const LIST_PAGE_SIZES = [10, 20, 50, 100];
 const ATTRIBUTE_KEY = /^[a-z][a-z0-9_]{0,31}$/;
-const ATTRIBUTE_LABEL = {
-  delivery_status: "交付状态",
-  collection_status: "回款状态",
-  creator_name: "达人",
-  creator_url: "链接",
-  selected_on: "选中日期",
-};
 
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 
@@ -203,7 +196,7 @@ export function attributeFields(database, source) {
       if (ATTRIBUTE_KEY.test(key)) keys.add(key);
     }
   }
-  return [...keys].sort().map((key) => ({ key, label: ATTRIBUTE_LABEL[key] || key }));
+  return [...keys].sort().map((key) => ({ key }));
 }
 
 function listSource(component, filter) {

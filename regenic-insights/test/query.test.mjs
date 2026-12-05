@@ -337,7 +337,7 @@ test("order attributes and reported run usage stay empty until present", () => {
     assert.deepEqual(component(result, "list").fields.map((field) => field.key), [
       "collection_status", "creator_name", "creator_url", "delivery_status", "selected_on",
     ]);
-    assert.equal(component(result, "list").fields[0].label, "回款状态");
+    assert.equal("label" in component(result, "list").fields[0], false);
     const picked = validateBoard({
       ...board,
       components: [{ ...board.components[0], columns: ["creator_name", "selected_on"] }, ...board.components.slice(1)],
