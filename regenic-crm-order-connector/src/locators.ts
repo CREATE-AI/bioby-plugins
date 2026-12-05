@@ -83,5 +83,11 @@ export function taggedThreadName(tag: "项目" | "交付订单", name: string): 
 export function projectSubjectCatalog(): SubjectCatalog {
   return {
     kinds: [{ id: PROJECT_UNIT_KIND, label: "kind.project" }],
+    conversation_fields: [
+      { key: "project_name", label: "attribute.projectName" },
+      { key: "project_level", label: "attribute.projectLevel" },
+      { key: "response_level", label: "attribute.responseLevel" },
+      { key: "project_status", label: "attribute.projectStatus" },
+    ],
   };
 }

@@ -69,6 +69,10 @@ test("project driver only owns project conversations", () => {
   const installation = { id: "i", org_id: "o", connector_type: "crm-project-sync", status: "enabled", config: {} };
   assert.equal(crmProjectSyncDriver.matchesThread(installation, { source: "crm-project", target: "p1" }), true);
   assert.equal(crmProjectSyncDriver.matchesThread(installation, { source: "crm-delivery", target: "a" }), false);
+  assert.deepEqual(
+    crmProjectSyncDriver.subjectCatalog().conversation_fields.map((field) => field.key),
+    ["project_name", "project_level", "response_level", "project_status"],
+  );
 });
 
 test("a new project writes info, status and its in-delivery orders, not project logs", async () => {
@@ -79,6 +83,12 @@ test("a new project writes info, status and its in-delivery orders, not project 
   const byStep = new Map(records.map((record) => [record.external_id.split(":")[1], record]));
   const context = recordText(byStep.get("context"));
   assert.equal(recordSurface(byStep.get("context")).conversation_label, "项目-春季");
+  assert.deepEqual(recordSurface(byStep.get("context")).conversation_attributes, {
+    project_name: "春季",
+    project_level: "中",
+    response_level: "极高响应、高响应",
+    project_status: "进行中",
+  });
   assert.match(context, /项目：春季/);
   assert.match(context, /项目 ID：p1/);
   assert.match(context, /平台：Instagram、TikTok/);
@@ -115,6 +125,7 @@ test("later polls add a status message and update order lines, not project logs"
   const steps = next.records.map((record) => [record.external_id.split(":")[1], record]);
   const find = (prefix) => steps.find(([key]) => key.startsWith(prefix))?.[1];
   assert.match(recordText(find("context-")), /项目信息有更新[\s\S]*需求：新需求/);
+  assert.equal(recordSurface(find("context-")).conversation_attributes.project_status, "暂停");
   assert.equal(recordText(find("status-")), "项目状态：进行中 → 暂停");
   assert.equal(next.records.some((record) => record.external_id.includes(":log-")), false);
   assert.equal(find("order-a").operation, "revise");
@@ -133,6 +144,50 @@ test("later polls add a status message and update order lines, not project logs"
     now: "2026-11-08T01:00:00.000Z",
   });
   assert.equal(quiet.records.length, 0);
+});
+
+test("a project card already in the conversation is rewritten once with its fields", async () => {
+  const store = projectStore({ orders: [orderRow("a")] });
+  const first = await runUntilLive(projectInfo(), store);
+  delete first.cursor.attrFp;
+  const filled = await advanceProject({
+    projectId: "p1",
+    project: projectInfo(),
+    store,
+    cursor: first.cursor,
+    pageSize: 20,
+    now: "2026-11-07T00:00:00.000Z",
+  });
+  const context = filled.records.find((record) => record.external_id === "p1:context");
+  assert.equal(context.operation, "revise");
+  assert.equal(recordSurface(context).conversation_attributes.project_name, "春季");
+  assert.equal(filled.records.some((record) => record.external_id.includes(":context-")), false);
+  const quiet = await advanceProject({
+    projectId: "p1",
+    project: projectInfo(),
+    store,
+    cursor: parseProjectCursor(JSON.stringify(filled.cursor)),
+    pageSize: 20,
+    now: "2026-11-07T01:00:00.000Z",
+  });
+  assert.equal(quiet.records.length, 0);
+});
+
+test("changing only the response level rewrites the project card", async () => {
+  const store = projectStore({ orders: [orderRow("a")] });
+  const first = await runUntilLive(projectInfo(), store);
+  const next = await advanceProject({
+    projectId: "p1",
+    project: projectInfo({ responseLevels: ["LOW"] }),
+    store,
+    cursor: first.cursor,
+    pageSize: 20,
+    now: "2026-11-07T00:00:00.000Z",
+  });
+  const context = next.records.find((record) => record.external_id === "p1:context");
+  assert.equal(context.operation, "revise");
+  assert.equal(recordSurface(context).conversation_attributes.response_level, "低响应");
+  assert.equal(next.records.some((record) => record.external_id.includes(":context-")), false);
 });
 
 test("logs remembered on the cursor are taken out and not copied again", async () => {
@@ -423,6 +478,7 @@ function projectInfo(extra = {}) {
     name: "春季",
     status: "IN_PROGRESS",
     level: "MEDIUM",
+    responseLevels: ["HIGH", "EXTREME_HIGH"],
     platforms: ["Instagram", "TikTok"],
     totalBudget: 1000,
     currency: "USD",

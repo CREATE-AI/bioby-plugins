@@ -270,6 +270,7 @@ function mapProjectInfo(row: Document): ProjectInfoDoc {
     ...mapProject(row),
     status: stringOf(row.status),
     level: stringOf(row.level),
+    responseLevels: stringList(row.responseLevels),
     isDeleted: row.isDeleted !== false,
     description: stringOf(row.description),
     descriptionExtra: stringOf(row.descriptionExtra),

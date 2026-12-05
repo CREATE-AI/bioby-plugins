@@ -222,6 +222,8 @@ export interface ProjectHead {
 export interface ProjectInfoDoc extends ProjectDoc {
   status?: string;
   level?: string;
+  /** 达人响应度偏好。EXTREME_HIGH / HIGH / MEDIUM / LOW。 */
+  responseLevels?: string[];
   isDeleted?: boolean;
   description?: string;
   descriptionExtra?: string;
