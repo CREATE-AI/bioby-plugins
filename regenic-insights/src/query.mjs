@@ -170,11 +170,20 @@ function columnFilters(raw) {
 }
 
 function listPage(database, component, filter, now, offset, filters = {}) {
-  const rows = listRows(database, component, filter, now, filters);
-  const total = rows.length;
+  const query = listQuery(component, filter, now, filters);
+  const total = database.prepare(`SELECT COUNT(*) AS total ${query.from}`).get(...query.params).total;
   const size = component.page_size || LIST_PAGE;
   const last = Math.max(0, Math.floor((total - 1) / size) * size);
   const start = Math.min(last, Math.max(0, Math.floor((Number(offset) || 0) / size) * size));
+  const rows = total === 0 ? [] : database.prepare(`
+    SELECT c.thread_id, c.display_name, c.source, c.last_activity_at, c.is_unreplied, c.attributes_json,
+           i.status AS item_status,
+           r.id AS run_id, r.status AS run_status, r.created_at AS run_at, r.result_summary,
+           r.uncached_input_tokens, r.cache_read_tokens, r.cache_write_tokens, r.output_tokens
+    ${query.from}
+    ORDER BY ${query.order}
+    LIMIT ? OFFSET ?
+  `).all(...query.params, size, start);
   return {
     presentation: "list",
     style: total === 0 ? "zero" : "value",
@@ -182,21 +191,21 @@ function listPage(database, component, filter, now, offset, filters = {}) {
     offset: start,
     limit: size,
     fields: attributeFields(database, listSource(component, filter)),
-    rows: rows.slice(start, start + size),
+    rows: rows.map(listRow),
   };
 }
 
 export function attributeFields(database, source) {
   if (!source) return [];
-  const keys = new Set();
-  for (const row of database.prepare(`
-    SELECT attributes_json FROM conversations WHERE source = ? AND attributes_json IS NOT NULL
-  `).all(source)) {
-    for (const key of Object.keys(attributesOf(row.attributes_json))) {
-      if (ATTRIBUTE_KEY.test(key)) keys.add(key);
-    }
-  }
-  return [...keys].sort().map((key) => ({ key }));
+  return database.prepare(`
+    SELECT DISTINCT j.key AS key
+    FROM conversations c, json_each(c.attributes_json) j
+    WHERE c.source = ? AND json_valid(c.attributes_json) AND json_type(c.attributes_json) = 'object'
+    ORDER BY j.key
+  `).all(source)
+    .map((row) => row.key)
+    .filter((key) => ATTRIBUTE_KEY.test(key))
+    .map((key) => ({ key }));
 }
 
 function listSource(component, filter) {
@@ -204,75 +213,91 @@ function listSource(component, filter) {
   return component.source || filter.channel || "";
 }
 
-function listRows(database, component, filter, now, filters = {}) {
+/**
+ * Each conversation joins its latest work item (inside the board's recipe when one is set)
+ * and that item's latest run. Indexed lookups keep this per row, so the page never loads
+ * the whole table.
+ */
+function listQuery(component, filter, now, filters) {
   const range = resolveRange(filter, now);
-  const includes = (value, needle) => String(value ?? "").toLocaleLowerCase().includes(needle.toLocaleLowerCase());
-  const items = new Map();
-  for (const item of database.prepare(`SELECT id, thread_id, recipe_id, status, updated_at FROM work_items`).all()) {
-    if (!item.thread_id || (filter.recipe_id && item.recipe_id !== filter.recipe_id)) continue;
-    const known = items.get(item.thread_id);
-    if (!known || String(item.updated_at) > String(known.updated_at)) items.set(item.thread_id, item);
+  const params = [];
+  const where = [];
+  const itemRecipe = filter.recipe_id ? "AND recipe_id = ?" : "";
+  if (filter.recipe_id) params.push(filter.recipe_id);
+  const same = (sql, value) => {
+    where.push(sql);
+    params.push(value);
+  };
+  if (filter.channel) same("c.source = ?", filter.channel);
+  if (component.source) same("c.source = ?", component.source);
+  if (component.in_range) {
+    where.push("c.last_activity_at >= ? AND c.last_activity_at < ?");
+    params.push(range.from, range.to);
   }
-  const runs = new Map();
-  for (const run of database.prepare(`
-    SELECT id, work_item_id, status, created_at, result_summary,
-           uncached_input_tokens, cache_read_tokens, cache_write_tokens, output_tokens
-    FROM work_runs
-  `).all()) {
-    const known = runs.get(run.work_item_id);
-    if (!known || String(run.created_at) > String(known.created_at)) runs.set(run.work_item_id, run);
+  if (component.unreplied_only) where.push("c.is_unreplied = 1");
+  if (filter.recipe_id) where.push("i.id IS NOT NULL");
+  const anyOf = (column, values) => {
+    where.push(`COALESCE(${column}, 'none') IN (${values.map(() => "?").join(", ")})`);
+    params.push(...values);
+  };
+  if (component.item_statuses) anyOf("i.status", component.item_statuses);
+  if (component.run_statuses) anyOf("r.status", component.run_statuses);
+  if (filters.title) same("instr(lower(COALESCE(NULLIF(c.display_name, ''), c.thread_id)), lower(?)) > 0", filters.title);
+  if (filters.source) same("COALESCE(c.source, '') = ?", filters.source);
+  if (filters.item_status) same("COALESCE(i.status, 'none') = ?", filters.item_status);
+  if (filters.run_status) same("COALESCE(r.status, 'none') = ?", filters.run_status);
+  if (filters.activity_on) {
+    const [year, month, day] = filters.activity_on.split("-").map(Number);
+    const next = addDays(year, month, day, 1);
+    where.push("c.last_activity_at >= ? AND c.last_activity_at < ?");
+    params.push(
+      utcFromZoned(year, month, day, range.timezone),
+      utcFromZoned(next.year, next.month, next.day, range.timezone),
+    );
   }
-  const rows = database.prepare(`
-    SELECT thread_id, display_name, source, last_activity_at, is_unreplied, attributes_json FROM conversations
-  `).all().flatMap((row) => {
-    const source = row.source ?? "";
-    if (filter.channel && source !== filter.channel) return [];
-    if (component.source && source !== component.source) return [];
-    if (component.in_range && !(row.last_activity_at >= range.from && row.last_activity_at < range.to)) return [];
-    if (component.unreplied_only && row.is_unreplied !== 1) return [];
-    const item = items.get(row.thread_id);
-    if (filter.recipe_id && !item) return [];
-    const run = item ? runs.get(item.id) : undefined;
-    if (component.item_statuses && !component.item_statuses.includes(item?.status ?? "none")) return [];
-    if (component.run_statuses && !component.run_statuses.includes(run?.status ?? "none")) return [];
-    const title = row.display_name || row.thread_id;
-    if (filters.title && !includes(title, filters.title)) return [];
-    if (filters.source && source !== filters.source) return [];
-    if (filters.item_status && (item?.status ?? "none") !== filters.item_status) return [];
-    if (filters.run_status && (run?.status ?? "none") !== filters.run_status) return [];
-    if (filters.activity_on) {
-      if (!row.last_activity_at) return [];
-      const parts = zonedParts(new Date(row.last_activity_at), range.timezone);
-      if (`${parts.year}-${parts.month}-${parts.day}` !== filters.activity_on) return [];
-    }
-    return [{
-      key: row.thread_id,
-      target: "thread",
-      record_id: row.thread_id,
-      label: row.display_name || row.thread_id,
-      source,
-      last_activity_at: row.last_activity_at ?? null,
-      unreplied: row.is_unreplied === 1,
-      item_status: item?.status ?? null,
-      run_id: run?.id ?? null,
-      run_status: run?.status ?? null,
-      run_at: run?.created_at ?? null,
-      attributes: attributesOf(row.attributes_json),
-      result_summary: run?.result_summary ?? null,
-      uncached_input_tokens: run?.uncached_input_tokens ?? null,
-      cache_read_tokens: run?.cache_read_tokens ?? null,
-      cache_write_tokens: run?.cache_write_tokens ?? null,
-      output_tokens: run?.output_tokens ?? null,
-    }];
-  });
-  const byActivity = (left, right) =>
-    String(right.last_activity_at ?? "").localeCompare(String(left.last_activity_at ?? "")) ||
-    String(left.key).localeCompare(String(right.key));
-  if (component.sort === "last_run") {
-    return rows.sort((left, right) =>
-      String(right.run_at ?? "").localeCompare(String(left.run_at ?? "")) || byActivity(left, right));
-  }
-  return rows.sort(byActivity);
+  const byActivity = "c.last_activity_at DESC, c.thread_id";
+  return {
+    from: `
+      FROM conversations c
+      LEFT JOIN work_items i ON i.id = (
+        SELECT id FROM work_items
+        WHERE thread_id = c.thread_id ${itemRecipe}
+        ORDER BY updated_at DESC, rowid
+        LIMIT 1
+      )
+      LEFT JOIN work_runs r ON r.id = (
+        SELECT id FROM work_runs
+        WHERE work_item_id = i.id
+        ORDER BY created_at DESC, rowid
+        LIMIT 1
+      )
+      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+    `,
+    params,
+    order: component.sort === "last_run" ? `r.created_at DESC, ${byActivity}` : byActivity,
+  };
+}
+
+function listRow(row) {
+  return {
+    key: row.thread_id,
+    target: "thread",
+    record_id: row.thread_id,
+    label: row.display_name || row.thread_id,
+    source: row.source ?? "",
+    last_activity_at: row.last_activity_at ?? null,
+    unreplied: row.is_unreplied === 1,
+    item_status: row.item_status ?? null,
+    run_id: row.run_id ?? null,
+    run_status: row.run_status ?? null,
+    run_at: row.run_at ?? null,
+    attributes: attributesOf(row.attributes_json),
+    result_summary: row.result_summary ?? null,
+    uncached_input_tokens: row.uncached_input_tokens ?? null,
+    cache_read_tokens: row.cache_read_tokens ?? null,
+    cache_write_tokens: row.cache_write_tokens ?? null,
+    output_tokens: row.output_tokens ?? null,
+  };
 }
 
 function queryComponent(database, component, filter, now, listView) {
@@ -436,7 +461,11 @@ function selectCohort(database, component, filter, now) {
   if (chartMeasures(component).includes("failed_count")) notes.push(FAILED_NOTE);
   if (component.measure === "unreplied_count") notes.push("不按时间筛选");
   if (filter.recipe_id && component.dataset !== "work_runs") notes.push("链路筛选不作用在这个组件上");
-  const rows = loadRows(database, component.dataset).filter((row) => {
+  const rows = loadRows(database, component.dataset, {
+    ...(component.measure === "unreplied_count" ? { unreplied: true } : { from: range.from, to: range.to }),
+    channel: filter.channel,
+    recipe_id: component.dataset === "work_runs" ? filter.recipe_id : undefined,
+  }).filter((row) => {
     if (component.measure !== "unreplied_count") {
       if (!(row.time >= range.from && row.time < range.to)) return false;
     }
@@ -449,8 +478,27 @@ function selectCohort(database, component, filter, now) {
   return { rows, range, notes };
 }
 
-function loadRows(database, dataset) {
+/** Narrows in SQL; selectCohort still applies the same tests to what comes back. */
+function loadRows(database, dataset, scope = {}) {
+  const where = [];
+  const params = [];
+  const narrow = (time, channel) => {
+    if (scope.from != null) {
+      where.push(`${time} >= ? AND ${time} < ?`);
+      params.push(scope.from, scope.to);
+    }
+    if (scope.channel) {
+      where.push(`${channel} = ?`);
+      params.push(scope.channel);
+    }
+  };
+  const clause = () => (where.length ? `AND ${where.join(" AND ")}` : "");
   if (dataset === "work_runs") {
+    narrow("r.created_at", "c.source");
+    if (scope.recipe_id) {
+      where.push("r.recipe_id = ?");
+      params.push(scope.recipe_id);
+    }
     return database.prepare(`
       SELECT r.id, r.recipe_id, r.executor_type, r.trigger_kind, r.status, r.created_at,
              r.uncached_input_tokens, r.cache_read_tokens, r.cache_write_tokens, r.output_tokens,
@@ -458,24 +506,29 @@ function loadRows(database, dataset) {
       FROM work_runs r
       LEFT JOIN work_items i ON i.id = r.work_item_id
       LEFT JOIN conversations c ON c.thread_id = i.thread_id
-    `).all().map((row) => ({ ...row, time: row.created_at, channel: row.channel ?? "" }));
+      WHERE 1 = 1 ${clause()}
+    `).all(...params).map((row) => ({ ...row, time: row.created_at, channel: row.channel ?? "" }));
   }
   if (dataset === "conversations") {
+    narrow("first_inbound_at", "source");
+    if (scope.unreplied) where.push("is_unreplied = 1");
     return database.prepare(`
       SELECT thread_id, display_name, source, first_inbound_at, first_response_ms, is_unreplied
       FROM conversations
-    `).all().map((row) => ({
+      WHERE 1 = 1 ${clause()}
+    `).all(...params).map((row) => ({
       ...row,
       time: row.first_inbound_at,
       channel: row.source ?? "",
     }));
   }
+  narrow("m.occurred_at", "c.source");
   return database.prepare(`
     SELECT m.record_id, m.thread_id, m.occurred_at, m.direction, c.source AS channel
     FROM messages m
     LEFT JOIN conversations c ON c.thread_id = m.thread_id
-    WHERE m.record_class = 'utterance'
-  `).all().map((row) => ({ ...row, time: row.occurred_at, channel: row.channel ?? "" }));
+    WHERE m.record_class = 'utterance' ${clause()}
+  `).all(...params).map((row) => ({ ...row, time: row.occurred_at, channel: row.channel ?? "" }));
 }
 
 function measureValue(measure, rows) {

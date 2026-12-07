@@ -87,7 +87,7 @@ const server = createServer(async (request, response) => {
         send(response, 404, { error: "看板不存在" });
         return;
       }
-      send(response, 200, queryBoard(store.database, board));
+      send(response, 200, cached("board", board, () => queryBoard(store.database, board)));
       return;
     }
     if (request.method === "POST" && url.pathname === "/api/detail") {
@@ -115,7 +115,7 @@ const server = createServer(async (request, response) => {
         send(response, 404, { error: "看板不存在" });
         return;
       }
-      send(response, 200, queryList(store.database, board, body));
+      send(response, 200, cached("list", [board, body], () => queryList(store.database, board, body)));
       return;
     }
     if (request.method === "GET" && url.pathname === "/api/attributes") {
@@ -205,7 +205,7 @@ async function rebuild() {
       continue;
     }
     epoch = page.epoch;
-    for (const change of page.changes ?? []) store.apply(change, { fromSnapshot: true });
+    store.applyBatch(page.changes, { fromSnapshot: true });
     next = page.next ?? next;
     pages += 1;
     state.progress = `正在重建 ${pages}`;
@@ -227,9 +227,8 @@ async function readForward() {
   while (true) {
     const page = await feed(`/v1/extension/feed?after=${encodeURIComponent(next)}&limit=500`);
     if (page.epoch !== savedEpoch) throw Object.assign(new Error("epoch"), { code: "rebuild_required" });
-    for (const change of page.changes ?? []) store.apply(change);
     next = page.next ?? next;
-    store.setMeta("next", next);
+    store.applyBatch(page.changes, {}, { next });
     if (!page.has_more) {
       state.caughtUpAt = new Date().toISOString();
       store.setMeta("caught_up_at", state.caughtUpAt);
@@ -239,11 +238,27 @@ async function readForward() {
         state.caughtUpAt = new Date().toISOString();
         store.setMeta("caught_up_at", state.caughtUpAt);
       }
-      for (const change of waited.changes ?? []) store.apply(change);
       next = waited.next ?? next;
-      store.setMeta("next", next);
+      store.applyBatch(waited.changes, {}, { next });
     }
   }
+}
+
+const results = new Map();
+
+/** Same request, same data and same minute give the same answer; relative ranges move with the clock. */
+function cached(kind, input, compute) {
+  const key = `${kind}\n${store.revision}\n${Math.floor(Date.now() / 60_000)}\n${JSON.stringify(input)}`;
+  if (results.has(key)) {
+    const value = results.get(key);
+    results.delete(key);
+    results.set(key, value);
+    return value;
+  }
+  const value = compute();
+  results.set(key, value);
+  if (results.size > 64) results.delete(results.keys().next().value);
+  return value;
 }
 
 const names = { at: 0, sources: [] };

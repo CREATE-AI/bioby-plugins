@@ -376,6 +376,53 @@ test("order attributes and reported run usage stay empty until present", () => {
   }
 });
 
+test("the store keeps one position per record and commits a page as a whole", () => {
+  const { store, root } = tempStore();
+  try {
+    store.applyBatch([run("r1", "running", "2026-12-01T00:00:00.000Z", "5")], {}, { next: "5" });
+    store.apply(run("r1", "failed", "2026-12-01T00:00:00.000Z", "4"));
+    store.apply(run("r1", "running", "2026-12-01T00:00:00.000Z", "5"));
+    assert.equal(store.database.prepare(`SELECT status FROM work_runs WHERE id = 'r1'`).get().status, "running");
+    store.apply(run("r1", "completed", "2026-12-01T00:00:00.000Z", "6"));
+    assert.equal(store.database.prepare(`SELECT status FROM work_runs WHERE id = 'r1'`).get().status, "completed");
+    assert.equal(store.database.prepare(`SELECT COUNT(*) AS n FROM applied`).get().n, 1);
+    assert.equal(store.meta("next"), "5");
+    const revision = store.revision;
+    assert.throws(() => store.applyBatch([
+      run("r2", "running", "2026-12-01T00:00:00.000Z", "7"),
+      { seq: "8", kind: "work_run", op: "upsert", record_id: "r3", at: "x", record: { status: { bad: true } } },
+    ], {}, { next: "8" }));
+    assert.equal(store.database.prepare(`SELECT COUNT(*) AS n FROM work_runs WHERE id = 'r2'`).get().n, 0);
+    assert.equal(store.meta("next"), "5");
+    assert.equal(store.revision, revision);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an older analysis file keeps its applied positions when it opens", () => {
+  const root = mkdtempSync(join(tmpdir(), "insights-"));
+  try {
+    const path = join(root, "insights.sqlite");
+    const first = openStore(path);
+    first.apply(run("r1", "running", "2026-12-01T00:00:00.000Z", "3"));
+    first.database.exec(`
+      DROP TABLE applied;
+      CREATE TABLE seen (kind TEXT NOT NULL, record_id TEXT NOT NULL, seq TEXT NOT NULL, PRIMARY KEY (kind, record_id, seq));
+      INSERT INTO seen VALUES ('work_run', 'r1', '2'), ('work_run', 'r1', '3');
+    `);
+    first.database.close();
+    const reopened = openStore(path);
+    assert.equal(reopened.database.prepare(`SELECT seq FROM applied WHERE record_id = 'r1'`).get().seq, 3);
+    assert.equal(reopened.database.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'seen'`).get(), undefined);
+    reopened.apply(run("r1", "failed", "2026-12-01T00:00:00.000Z", "3"));
+    assert.equal(reopened.database.prepare(`SELECT status FROM work_runs WHERE id = 'r1'`).get().status, "running");
+    reopened.database.close();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("source names stay after the catalog no longer returns them", () => {
   const { store, root } = tempStore();
   try {

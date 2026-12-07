@@ -7,11 +7,11 @@ const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 
 const SCHEMA = `
   CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
-  CREATE TABLE seen (
+  CREATE TABLE applied (
     kind TEXT NOT NULL,
     record_id TEXT NOT NULL,
-    seq TEXT NOT NULL,
-    PRIMARY KEY (kind, record_id, seq)
+    seq INTEGER NOT NULL,
+    PRIMARY KEY (kind, record_id)
   );
   CREATE TABLE messages (
     record_id TEXT PRIMARY KEY,
@@ -91,6 +91,7 @@ const SCHEMA = `
 export function openStore(path) {
   mkdirSync(dirname(path), { recursive: true });
   const database = new DatabaseSync(path);
+  database.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;`);
   const version = readMeta(database, "schema_version");
   if (version && version !== SCHEMA_VERSION) {
     reset(database);
@@ -100,13 +101,35 @@ export function openStore(path) {
   }
   ensureRunTokenColumns(database);
   ensureSourceNames(database);
+  ensureApplied(database);
+  database.exec(INDEXES);
+  let revision = 0;
   return {
     database,
+    /** Bumps whenever stored rows change, so callers can cache query results. */
+    get revision() {
+      return revision;
+    },
     apply(change, options = {}) {
       applyChange(database, change, options);
+      revision += 1;
+    },
+    /** One transaction per page: the rows and the saved feed position commit together. */
+    applyBatch(changes, options = {}, meta = {}) {
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        for (const change of changes ?? []) applyChange(database, change, options);
+        for (const [key, value] of Object.entries(meta)) writeMeta(database, key, value);
+        database.exec("COMMIT");
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+      if ((changes ?? []).length > 0) revision += 1;
     },
     reset() {
       reset(database);
+      revision += 1;
     },
     meta(key) {
       return readMeta(database, key);
@@ -141,6 +164,38 @@ export function openStore(path) {
   };
 }
 
+const INDEXES = `
+  CREATE INDEX IF NOT EXISTS messages_thread_idx ON messages (thread_id, occurred_at);
+  CREATE INDEX IF NOT EXISTS messages_occurred_idx ON messages (occurred_at);
+  CREATE INDEX IF NOT EXISTS conversations_activity_idx ON conversations (last_activity_at DESC, thread_id);
+  CREATE INDEX IF NOT EXISTS conversations_source_idx ON conversations (source, last_activity_at DESC, thread_id);
+  CREATE INDEX IF NOT EXISTS conversations_inbound_idx ON conversations (first_inbound_at);
+  CREATE INDEX IF NOT EXISTS work_items_thread_idx ON work_items (thread_id, updated_at);
+  CREATE INDEX IF NOT EXISTS work_runs_item_idx ON work_runs (work_item_id, created_at);
+  CREATE INDEX IF NOT EXISTS work_runs_created_idx ON work_runs (created_at);
+`;
+
+/** Older files kept one row per change. Keep only the last applied position per record. */
+function ensureApplied(database) {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS applied (
+      kind TEXT NOT NULL,
+      record_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      PRIMARY KEY (kind, record_id)
+    )
+  `);
+  const old = database.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'seen'`).get();
+  if (!old) return;
+  database.exec(`
+    BEGIN;
+    INSERT OR REPLACE INTO applied (kind, record_id, seq)
+      SELECT kind, record_id, MAX(CAST(seq AS INTEGER)) FROM seen GROUP BY kind, record_id;
+    DROP TABLE seen;
+    COMMIT;
+  `);
+}
+
 function ensureSourceNames(database) {
   database.exec(`
     CREATE TABLE IF NOT EXISTS source_names (
@@ -170,6 +225,7 @@ function ensureRunTokenColumns(database) {
 function reset(database) {
   database.exec(`
     DROP TABLE IF EXISTS seen;
+    DROP TABLE IF EXISTS applied;
     DROP TABLE IF EXISTS messages;
     DROP TABLE IF EXISTS conversations;
     DROP TABLE IF EXISTS work_items;
@@ -180,14 +236,20 @@ function reset(database) {
     DROP TABLE IF EXISTS meta;
   `);
   database.exec(SCHEMA);
+  database.exec(INDEXES);
   writeMeta(database, "schema_version", SCHEMA_VERSION);
 }
 
 function applyChange(database, change, options) {
-  const inserted = database
-    .prepare(`INSERT OR IGNORE INTO seen (kind, record_id, seq) VALUES (?, ?, ?)`)
-    .run(change.kind, change.record_id, String(change.seq));
-  if (inserted.changes === 0) return;
+  const seq = Number(change.seq) || 0;
+  const known = database
+    .prepare(`SELECT seq FROM applied WHERE kind = ? AND record_id = ?`)
+    .get(change.kind, change.record_id);
+  if (known && seq <= known.seq) return;
+  database.prepare(`
+    INSERT INTO applied (kind, record_id, seq) VALUES (?, ?, ?)
+    ON CONFLICT(kind, record_id) DO UPDATE SET seq = excluded.seq
+  `).run(change.kind, change.record_id, seq);
   const record = change.record ?? {};
   if (change.kind === "message") applyMessage(database, change, record);
   else if (change.kind === "conversation") applyConversation(database, change, record);
