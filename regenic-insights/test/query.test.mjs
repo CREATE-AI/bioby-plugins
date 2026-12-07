@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { openBoards } from "../src/boards.mjs";
 import { builtinBoards } from "../src/boards.mjs";
-import { attributeFields, BoardError, queryBoard, queryDetail, queryList, recipeSummary, validateBoard } from "../src/query.mjs";
+import { attributeFields, attributeValues, BoardError, queryBoard, queryDetail, queryList, recipeSummary, validateBoard } from "../src/query.mjs";
 import { openStore } from "../src/store.mjs";
 
 const now = new Date("2026-12-03T12:00:00.000Z");
@@ -234,6 +234,110 @@ test("the orchestration list pages conversations with their latest work item and
     assert.equal(filtered({}, { activity_on: "2026-12-02" }).total, 0);
     assert.throws(() => filtered({ item_statuses: ["bogus"] }), BoardError);
     assert.throws(() => queryBoard(store.database, { ...board, components: [{ ...board.components[0], presentation: "table" }] }, now), BoardError);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("saved attribute filters compare each shown field by its declared shape", () => {
+  const { store, root } = tempStore();
+  try {
+    const talk = (id, attributes) => store.apply({
+      seq: id,
+      kind: "conversation",
+      op: "upsert",
+      record_id: `shop:${id}`,
+      at: "2026-12-01T00:00:00.000Z",
+      record: { display_name: id, source: "shop", last_activity_at: "2026-12-01T00:00:00.000Z", attributes },
+    });
+    talk("1", { stage: "OPEN", due_on: "2026-11-02", budget: "10", posted_at: "2026-11-01T08:00:00.500Z", note: "alpha" });
+    talk("2", { stage: "CLOSED", due_on: "2026-12-01", budget: "99", posted_at: "2026-12-01T00:00:00Z", note: "beta", owner: "Ada" });
+    talk("3", { stage: "OPEN", due_on: "not-a-date", budget: "n/a", posted_at: "soon", note: "alphabet" });
+    talk("4", { stage: "营业", due_on: "2026-12-02", budget: "1", posted_at: "2026-12-02T00:00:00Z", note: "gamma", owner: "  " });
+    store.rememberSources([{
+      source: "shop",
+      label: "店铺",
+      conversation_fields: [
+        {
+          key: "stage",
+          label: "阶段",
+          type: "enum",
+          options: [{ value: "OPEN", label: "营业" }, { value: "CLOSED", label: "停业" }],
+        },
+        { key: "budget", label: "预算", type: "number" },
+        { key: "due_on", label: "截止", type: "date" },
+      ],
+    }]);
+    const list = (filters) => ({
+      id: "list",
+      dataset: "conversations",
+      measure: "orchestration",
+      presentation: "list",
+      source: "shop",
+      columns: ["stage", "due_on", "budget", "posted_at", "note", "owner"],
+      ...(filters ? { attribute_filters: filters } : {}),
+    });
+    const board = (component) => ({
+      id: "shop",
+      title: "店铺",
+      builtin: false,
+      filter: { range: { kind: "relative", preset: "last_7_days" }, timezone: "UTC" },
+      components: [component],
+      layout: [{ component_id: "list", x: 0, y: 0, w: 12, h: 4 }],
+    });
+    const keys = (filters) => component(queryBoard(store.database, board(list(filters)), now), "list").rows.map((row) => row.key);
+    assert.deepEqual(keys({ stage: { any_of: ["OPEN"] } }), ["shop:1", "shop:3", "shop:4"]);
+    assert.deepEqual(keys({ due_on: { from: "2026-11-01", to: "2026-11-30" } }), ["shop:1"]);
+    assert.deepEqual(keys({ budget: { min: "50" } }), ["shop:2"]);
+    assert.deepEqual(keys({ posted_at: { from: "2026-11-01T08:00:00Z", to: "2026-11-01T08:00:00Z" } }), ["shop:1"]);
+    assert.deepEqual(keys({ note: { contains: "alpha" } }), ["shop:1", "shop:3"]);
+    assert.deepEqual(keys({ note: { any_of: ["beta"] } }), ["shop:2"]);
+    assert.deepEqual(attributeValues(store.database, "shop", "note"), ["alpha", "alphabet", "beta", "gamma"]);
+    const hidden = validateBoard(board({ ...list({ note: { contains: "alpha" } }), columns: ["stage"] }));
+    assert.equal(hidden.components[0].attribute_filters, undefined);
+    const unscoped = validateBoard(board({ ...list({ stage: { any_of: ["OPEN"] } }), source: undefined }));
+    assert.equal(component(queryBoard(store.database, unscoped, now), "list").rows.length, 4);
+    const sorted = (sort, sortDir) => component(queryBoard(store.database, board({ ...list(), sort, ...(sortDir ? { sort_dir: sortDir } : {}) }), now), "list")
+      .rows.map((row) => row.key);
+    assert.deepEqual(sorted("attr:budget", "desc"), ["shop:2", "shop:1", "shop:4", "shop:3"]);
+    assert.deepEqual(sorted("attr:budget", "asc"), ["shop:4", "shop:1", "shop:2", "shop:3"]);
+    assert.deepEqual(sorted("attr:due_on"), ["shop:1", "shop:2", "shop:4", "shop:3"]);
+    assert.deepEqual(sorted("attr:stage"), ["shop:1", "shop:3", "shop:4", "shop:2"]);
+    assert.deepEqual(sorted("title", "desc"), ["shop:4", "shop:3", "shop:2", "shop:1"]);
+    const forgotten = validateBoard(board({ ...list(), columns: ["stage"], sort: "attr:budget", sort_dir: "asc" }));
+    assert.equal(forgotten.components[0].sort, "last_activity");
+    assert.equal(forgotten.components[0].sort_dir, undefined);
+    assert.equal(validateBoard(board({ ...list(), sort: "title" })).components[0].sort_dir, undefined);
+    assert.equal(validateBoard(board({ ...list(), sort: "title", sort_dir: "desc" })).components[0].sort_dir, "desc");
+    assert.throws(() => validateBoard(board({ ...list(), sort: "attr:Budget" })), BoardError);
+    assert.throws(() => validateBoard(board({ ...list(), sort_dir: "up" })), BoardError);
+    assert.throws(() => validateBoard(board(list({ stage: { any_of: ["OPEN"], contains: "x" } }))), BoardError);
+    assert.throws(() => validateBoard(board(list({ budget: { min: "ten" } }))), BoardError);
+
+    assert.deepEqual(keys({ owner: { empty: true } }), ["shop:1", "shop:3", "shop:4"]);
+    assert.deepEqual(keys({ owner: { empty: false } }), ["shop:2"]);
+    assert.deepEqual(keys({ due_on: { within: "this_month" } }), ["shop:2", "shop:4"]);
+    assert.deepEqual(keys({ due_on: { within: "last_month" } }), ["shop:1"]);
+    assert.deepEqual(keys({ posted_at: { within: "yesterday" } }), ["shop:4"]);
+    assert.deepEqual(keys({ posted_at: { within: "this_week" } }), ["shop:2", "shop:4"]);
+    assert.deepEqual(keys({ posted_at: { within: "today" } }), []);
+    const kept = validateBoard(board(list({ owner: { empty: false }, due_on: { within: "last_7_days" } }))).components[0];
+    assert.deepEqual(kept.attribute_filters, { owner: { empty: false }, due_on: { within: "last_7_days" } });
+    assert.throws(() => validateBoard(board(list({ due_on: { within: "next_year" } }))), BoardError);
+    assert.throws(() => validateBoard(board(list({ owner: { empty: "yes" } }))), BoardError);
+    assert.throws(() => validateBoard(board(list({ owner: { empty: true, contains: "x" } }))), BoardError);
+
+    const laidOut = validateBoard(board({
+      ...list(),
+      column_widths: { title: 300, "attr:budget": 120, "attr:gone": 90, result: 200 },
+      frozen_columns: 2,
+    })).components[0];
+    assert.deepEqual(laidOut.column_widths, { title: 300, "attr:budget": 120, result: 200 });
+    assert.equal(laidOut.frozen_columns, 2);
+    assert.equal(validateBoard(board({ ...list(), frozen_columns: 0 })).components[0].frozen_columns, undefined);
+    assert.throws(() => validateBoard(board({ ...list(), column_widths: { title: 30 } })), BoardError);
+    assert.throws(() => validateBoard(board({ ...list(), column_widths: { budget: 120 } })), BoardError);
+    assert.throws(() => validateBoard(board({ ...list(), frozen_columns: 9 })), BoardError);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -1,5 +1,6 @@
 import {
   ADDITIVE,
+  ATTRIBUTE_WITHIN,
   DIMENSIONS,
   ENUMS,
   FAILED_NOTE,
@@ -8,6 +9,7 @@ import {
   LIST_MEASURE,
   LIST_RUN_STATUSES,
   LIST_SORTS,
+  LIST_SORTS_DESC,
   MEASURES,
   SCALES,
 } from "./catalog.mjs";
@@ -15,6 +17,12 @@ import {
 const LIST_PAGE = 20;
 const LIST_PAGE_SIZES = [10, 20, 50, 100];
 const ATTRIBUTE_KEY = /^[a-z][a-z0-9_]{0,31}$/;
+const COLUMN_WIDTH_MIN = 60;
+const COLUMN_WIDTH_MAX = 800;
+const LIST_FROZEN_MAX = 5;
+const DATE_VALUE = /^\d{4}-\d{2}-\d{2}$/;
+const DATETIME_VALUE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+const NUMBER_VALUE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
 
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 
@@ -170,7 +178,7 @@ function columnFilters(raw) {
 }
 
 function listPage(database, component, filter, now, offset, filters = {}) {
-  const query = listQuery(component, filter, now, filters);
+  const query = listQuery(component, filter, now, filters, database);
   const total = database.prepare(`SELECT COUNT(*) AS total ${query.from}`).get(...query.params).total;
   const size = component.page_size || LIST_PAGE;
   const last = Math.max(0, Math.floor((total - 1) / size) * size);
@@ -193,6 +201,23 @@ function listPage(database, component, filter, now, offset, filters = {}) {
     fields: attributeFields(database, listSource(component, filter)),
     rows: rows.map(listRow),
   };
+}
+
+export function attributeValues(database, source, key) {
+  if (!source || !ATTRIBUTE_KEY.test(key || "")) return [];
+  return database.prepare(`
+    SELECT json_extract(attributes_json, '$.' || ?) AS value, COUNT(*) AS total
+    FROM conversations
+    WHERE source = ?
+      AND json_valid(attributes_json)
+      AND json_type(attributes_json) = 'object'
+      AND json_extract(attributes_json, '$.' || ?) IS NOT NULL
+    GROUP BY value
+    ORDER BY total DESC, value
+    LIMIT 50
+  `).all(key, source, key)
+    .map((row) => (typeof row.value === "string" ? row.value : ""))
+    .filter((value) => value.trim());
 }
 
 export function attributeFields(database, source) {
@@ -218,7 +243,7 @@ function listSource(component, filter) {
  * and that item's latest run. Indexed lookups keep this per row, so the page never loads
  * the whole table.
  */
-function listQuery(component, filter, now, filters) {
+function listQuery(component, filter, now, filters, database) {
   const range = resolveRange(filter, now);
   const params = [];
   const where = [];
@@ -250,12 +275,15 @@ function listQuery(component, filter, now, filters) {
     const [year, month, day] = filters.activity_on.split("-").map(Number);
     const next = addDays(year, month, day, 1);
     where.push("c.last_activity_at >= ? AND c.last_activity_at < ?");
-    params.push(
+      params.push(
       utcFromZoned(year, month, day, range.timezone),
       utcFromZoned(next.year, next.month, next.day, range.timezone),
     );
   }
-  const byActivity = "c.last_activity_at DESC, c.thread_id";
+  const source = listSource(component, filter);
+  if (source) {
+    applyAttributeFilters(where, params, expandEnumChoices(database, source, component.attribute_filters), range.timezone, now);
+  }
   return {
     from: `
       FROM conversations c
@@ -274,8 +302,70 @@ function listQuery(component, filter, now, filters) {
       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
     `,
     params,
-    order: component.sort === "last_run" ? `r.created_at DESC, ${byActivity}` : byActivity,
+    order: listOrder(database, source, component),
   };
+}
+
+export function sortDirection(component) {
+  if (component.sort_dir === "asc" || component.sort_dir === "desc") return component.sort_dir;
+  return LIST_SORTS_DESC.includes(component.sort || "last_activity") ? "desc" : "asc";
+}
+
+/** Rows without a value sort last in either direction; ties fall back to newest activity. */
+function listOrder(database, source, component) {
+  const sort = component.sort || "last_activity";
+  const dir = sortDirection(component) === "asc" ? "ASC" : "DESC";
+  const byActivity = "c.last_activity_at DESC, c.thread_id";
+  const last = (expression) => `(${expression}) IS NULL, ${expression} ${dir}, ${byActivity}`;
+  const rank = (column, known) => `CASE COALESCE(${column}, 'none') ${known.map((status, index) => `WHEN ${sqlText(status)} THEN ${index}`).join(" ")} ELSE ${known.length} END`;
+  if (sort === "last_activity") return dir === "DESC" ? byActivity : `c.last_activity_at IS NULL, c.last_activity_at ASC, c.thread_id`;
+  if (sort === "last_run") return last("r.created_at");
+  if (sort === "title") return last("lower(COALESCE(NULLIF(c.display_name, ''), c.thread_id))");
+  if (sort === "source") return last("c.source");
+  if (sort === "item_status") return `${rank("i.status", LIST_ITEM_STATUSES)} ${dir}, ${byActivity}`;
+  if (["uncached_input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens"].includes(sort)) return last(`r.${sort}`);
+  const key = sort.startsWith("attr:") ? sort.slice(5) : "";
+  if (!source || !ATTRIBUTE_KEY.test(key)) return byActivity;
+  const value = `json_extract(c.attributes_json, '$.${key}')`;
+  const field = declaredFields(database, source).find((item) => item?.key === key) ?? {};
+  if (field.type === "number") {
+    return last(`CASE WHEN ${numericShape(value)} THEN CAST(${value} AS REAL) END`);
+  }
+  if (field.type === "date") {
+    return last(`CASE WHEN ${value} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' THEN ${value} END`);
+  }
+  if (field.type === "datetime") {
+    return last(`CASE WHEN ${value} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*Z' THEN substr(${value}, 1, 19) END`);
+  }
+  if (field.type === "enum" && Array.isArray(field.options) && field.options.length) {
+    const cases = field.options.flatMap((option, index) => {
+      if (!option || typeof option.value !== "string") return [];
+      const names = [option.value, typeof option.label === "string" && option.label ? option.label : null].filter(Boolean);
+      return names.map((name) => `WHEN ${sqlText(name)} THEN ${index}`);
+    });
+    const position = `CASE ${value} ${cases.join(" ")} ELSE ${field.options.length} END`;
+    return `(${value}) IS NULL, ${position} ${dir}, ${value} ${dir}, ${byActivity}`;
+  }
+  return last(`lower(${value})`);
+}
+
+function sqlText(value) {
+  return `'${String(value).replace(/'/g, "''")}'`;
+}
+
+function numericShape(value) {
+  return `((${value} GLOB '[0-9]*' OR ${value} GLOB '-[0-9]*') AND ${value} NOT GLOB '*[^0-9.-]*' AND ${value} NOT GLOB '*.*.*' AND ${value} NOT GLOB '?*-*')`;
+}
+
+function declaredFields(database, source) {
+  if (!database || !source) return [];
+  const row = database.prepare(`SELECT fields_json FROM source_names WHERE source = ?`).get(source);
+  try {
+    const parsed = JSON.parse(row?.fields_json ?? "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 function listRow(row) {
@@ -757,7 +847,12 @@ function validateComponent(component, seen) {
       throw new BoardError("分页列表只能列会话和它的编排状态");
     }
     if (component.split || component.grain || component.list_records) throw new BoardError("分页列表不能拆分或分桶");
-    if (component.sort && !LIST_SORTS.includes(component.sort)) throw new BoardError("分页列表的排序不存在");
+    if (component.sort && !LIST_SORTS.includes(component.sort) && !/^attr:[a-z][a-z0-9_]{0,31}$/.test(component.sort)) {
+      throw new BoardError("分页列表的排序不存在");
+    }
+    if (component.sort_dir != null && component.sort_dir !== "asc" && component.sort_dir !== "desc") {
+      throw new BoardError("分页列表的排序方向只能是升序或降序");
+    }
     if (component.source != null && typeof component.source !== "string") throw new BoardError("分页列表的渠道不合法");
     checkColumns(component.columns);
     if (component.page_size != null && !LIST_PAGE_SIZES.includes(component.page_size)) {
@@ -770,6 +865,11 @@ function validateComponent(component, seen) {
     }
     checkStatuses(component.item_statuses, LIST_ITEM_STATUSES, "编排状态");
     checkStatuses(component.run_statuses, LIST_RUN_STATUSES, "最近运行状态");
+    checkAttributeFilters(component.attribute_filters);
+    checkColumnWidths(component.column_widths);
+    if (component.frozen_columns != null && !(Number.isInteger(component.frozen_columns) && component.frozen_columns >= 0 && component.frozen_columns <= LIST_FROZEN_MAX)) {
+      throw new BoardError("分页列表的冻结列数不合法");
+    }
     return;
   }
   if (!MEASURES[component.dataset]?.includes(component.measure)) throw new BoardError("指标不属于这个数据集");
@@ -839,6 +939,220 @@ function pickStatuses(value, known) {
   return known.filter((status) => value?.includes(status));
 }
 
+function numberBound(value) {
+  const text = typeof value === "number" && Number.isFinite(value) ? String(value) : typeof value === "string" ? value.trim() : "";
+  return NUMBER_VALUE.test(text) ? text : "";
+}
+
+function checkAttributeFilters(value) {
+  if (value == null) return;
+  if (typeof value !== "object" || Array.isArray(value)) throw new BoardError("分页列表的字段筛选不合法");
+  const entries = Object.entries(value);
+  if (entries.length > 8) throw new BoardError("分页列表的字段筛选不合法");
+  for (const [key, filter] of entries) {
+    if (!ATTRIBUTE_KEY.test(key) || !filter || typeof filter !== "object" || Array.isArray(filter)) {
+      throw new BoardError("分页列表的字段筛选不合法");
+    }
+    const names = Object.keys(filter);
+    if (!names.length || names.some((name) => !["contains", "any_of", "from", "to", "min", "max", "within", "empty"].includes(name))) {
+      throw new BoardError("分页列表的字段筛选不合法");
+    }
+    const present = (name) => filter[name] != null && filter[name] !== "";
+    const modes = [
+      present("contains"),
+      filter.any_of != null,
+      present("from") || present("to"),
+      present("min") || present("max"),
+      present("within"),
+      filter.empty != null,
+    ].filter(Boolean).length;
+    if (modes !== 1) throw new BoardError("分页列表的字段筛选不合法");
+    if (filter.empty != null && typeof filter.empty !== "boolean") throw new BoardError("分页列表的字段筛选不合法");
+    if (present("within") && !ATTRIBUTE_WITHIN.includes(filter.within)) throw new BoardError("分页列表的字段筛选不合法");
+    if (present("contains") && (typeof filter.contains !== "string" || !filter.contains.trim() || filter.contains.trim().length > 100)) {
+      throw new BoardError("分页列表的字段筛选不合法");
+    }
+    if (filter.any_of != null) {
+      const choices = filter.any_of;
+      if (!Array.isArray(choices) || !choices.length || choices.length > 50 || choices.some((item) => typeof item !== "string" || !item.trim() || item.trim().length > 200)) {
+        throw new BoardError("分页列表的字段筛选不合法");
+      }
+    }
+    if (present("from") || present("to")) {
+      const edges = ["from", "to"].filter(present).map((name) => filter[name]);
+      if (edges.some((edge) => typeof edge !== "string" || (!DATE_VALUE.test(edge) && !DATETIME_VALUE.test(edge)))) {
+        throw new BoardError("分页列表的字段筛选不合法");
+      }
+      if (edges.length === 2 && DATE_VALUE.test(edges[0]) !== DATE_VALUE.test(edges[1])) {
+        throw new BoardError("分页列表的字段筛选不合法");
+      }
+    }
+    if ((present("min") || present("max")) && ["min", "max"].some((name) => present(name) && !numberBound(filter[name]))) {
+      throw new BoardError("分页列表的字段筛选不合法");
+    }
+  }
+}
+
+/** Widths are keyed by "title", a base column, or "attr:<key>" so a field named like a base column stays apart. */
+function columnWidthKey(key) {
+  return key === "title" || LIST_BASE_COLUMNS.includes(key) || (key.startsWith("attr:") && ATTRIBUTE_KEY.test(key.slice(5)));
+}
+
+function checkColumnWidths(value) {
+  if (value == null) return;
+  if (typeof value !== "object" || Array.isArray(value)) throw new BoardError("分页列表的列宽不合法");
+  const entries = Object.entries(value);
+  if (entries.length > 1 + LIST_BASE_COLUMNS.length + 8) throw new BoardError("分页列表的列宽不合法");
+  for (const [key, width] of entries) {
+    if (!columnWidthKey(key) || !Number.isInteger(width) || width < COLUMN_WIDTH_MIN || width > COLUMN_WIDTH_MAX) {
+      throw new BoardError("分页列表的列宽不合法");
+    }
+  }
+}
+
+function keptColumnWidths(component) {
+  const base = Array.isArray(component.base_columns) ? component.base_columns : LIST_BASE_COLUMNS;
+  const attributes = component.columns || [];
+  const kept = {};
+  for (const [key, width] of Object.entries(component.column_widths || {})) {
+    const shown = key === "title" || base.includes(key) || (key.startsWith("attr:") && attributes.includes(key.slice(5)));
+    if (shown) kept[key] = width;
+  }
+  return Object.keys(kept).length ? { column_widths: kept } : {};
+}
+
+/** A field sort only lasts while that field is still a column. */
+function keptSort(component) {
+  const wanted = component.sort || "last_activity";
+  const shown = !wanted.startsWith("attr:") || (component.columns || []).includes(wanted.slice(5));
+  const sort = shown ? wanted : "last_activity";
+  const kept = { sort };
+  const dir = shown ? sortDirection(component) : "desc";
+  if (dir !== sortDirection({ sort })) kept.sort_dir = dir;
+  return kept;
+}
+
+function keptAttributeFilters(component) {
+  const columns = new Set(component.columns || []);
+  const kept = {};
+  for (const [key, filter] of Object.entries(component.attribute_filters || {})) {
+    if (!columns.has(key)) continue;
+    if (typeof filter.empty === "boolean") {
+      kept[key] = { empty: filter.empty };
+    } else if (ATTRIBUTE_WITHIN.includes(filter.within)) {
+      kept[key] = { within: filter.within };
+    } else if (typeof filter.contains === "string" && filter.contains.trim()) {
+      kept[key] = { contains: filter.contains.trim().slice(0, 100) };
+    } else if (Array.isArray(filter.any_of)) {
+      const choices = [...new Set(filter.any_of.map((item) => item.trim()))].filter(Boolean).slice(0, 50);
+      if (choices.length) kept[key] = { any_of: choices };
+    } else if (filter.from || filter.to) {
+      const next = {};
+      if (typeof filter.from === "string" && filter.from) next.from = filter.from;
+      if (typeof filter.to === "string" && filter.to) next.to = filter.to;
+      if (next.from || next.to) kept[key] = next;
+    } else if (filter.min != null || filter.max != null) {
+      const next = {};
+      if (numberBound(filter.min)) next.min = numberBound(filter.min);
+      if (numberBound(filter.max)) next.max = numberBound(filter.max);
+      if (next.min || next.max) kept[key] = next;
+    }
+  }
+  return Object.keys(kept).length ? { attribute_filters: kept } : {};
+}
+
+function expandEnumChoices(database, source, filters) {
+  if (!database || !filters) return filters;
+  const fields = declaredFields(database, source);
+  const expanded = {};
+  for (const [key, filter] of Object.entries(filters)) {
+    const declared = fields.find((field) => field?.key === key && field.type === "enum" && Array.isArray(field.options));
+    if (!filter.any_of || !declared) {
+      expanded[key] = filter;
+      continue;
+    }
+    const values = new Set(filter.any_of);
+    for (const option of declared.options) {
+      if (!option || typeof option.value !== "string" || typeof option.label !== "string" || !option.label) continue;
+      if (values.has(option.value)) values.add(option.label);
+      if (values.has(option.label)) values.add(option.value);
+    }
+    expanded[key] = { any_of: [...values] };
+  }
+  return expanded;
+}
+
+function withinDays(within, timezone, now) {
+  const parts = zonedParts(now, timezone);
+  const today = { year: Number(parts.year), month: Number(parts.month), day: Number(parts.day) };
+  const shift = (delta) => addDays(today.year, today.month, today.day, delta);
+  const monthStart = { year: today.year, month: today.month, day: 1 };
+  const nextMonth = addGrain(monthStart, "month");
+  if (within === "today") return [today, shift(1)];
+  if (within === "yesterday") return [shift(-1), today];
+  if (within === "this_week") {
+    const start = bucketStart(parts, "week");
+    return [start, addDays(start.year, start.month, start.day, 7)];
+  }
+  if (within === "last_7_days") return [shift(-6), shift(1)];
+  if (within === "last_30_days") return [shift(-29), shift(1)];
+  if (within === "this_month") return [monthStart, nextMonth];
+  const lastMonthEnd = addDays(today.year, today.month, 1, -1);
+  return [{ year: lastMonthEnd.year, month: lastMonthEnd.month, day: 1 }, monthStart];
+}
+
+function applyAttributeFilters(where, params, filters, timezone = "UTC", now = new Date()) {
+  for (const [key, filter] of Object.entries(filters || {})) {
+    if (!ATTRIBUTE_KEY.test(key)) continue;
+    const value = `json_extract(c.attributes_json, '$.${key}')`;
+    if (typeof filter.empty === "boolean") {
+      where.push(filter.empty ? `(${value} IS NULL OR trim(${value}) = '')` : `(${value} IS NOT NULL AND trim(${value}) <> '')`);
+    } else if (filter.within) {
+      const [start, end] = withinDays(filter.within, timezone, now);
+      where.push(`((${value} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND ${value} >= ? AND ${value} < ?)` +
+        ` OR (${value} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*Z'` +
+        ` AND substr(${value}, 1, 19) >= ? AND substr(${value}, 1, 19) < ?))`);
+      params.push(
+        isoDate(start),
+        isoDate(end),
+        utcFromZoned(start.year, start.month, start.day, timezone).slice(0, 19),
+        utcFromZoned(end.year, end.month, end.day, timezone).slice(0, 19),
+      );
+    } else if (filter.any_of) {
+      where.push(`${value} IN (${filter.any_of.map(() => "?").join(", ")})`);
+      params.push(...filter.any_of);
+    } else if (filter.contains) {
+      where.push(`instr(lower(COALESCE(${value}, '')), lower(?)) > 0`);
+      params.push(filter.contains);
+    } else if (filter.from || filter.to) {
+      const sample = filter.from || filter.to;
+      const dated = DATE_VALUE.test(sample);
+      where.push(dated
+        ? `${value} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`
+        : `${value} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*Z'`);
+      const compared = dated ? value : `substr(${value}, 1, 19)`;
+      if (filter.from) {
+        where.push(`${compared} >= ?`);
+        params.push(dated ? filter.from : filter.from.slice(0, 19));
+      }
+      if (filter.to) {
+        where.push(`${compared} <= ?`);
+        params.push(dated ? filter.to : filter.to.slice(0, 19));
+      }
+    } else if (filter.min != null || filter.max != null) {
+      where.push(numericShape(value));
+      if (filter.min != null) {
+        where.push(`CAST(${value} AS REAL) >= ?`);
+        params.push(Number(filter.min));
+      }
+      if (filter.max != null) {
+        where.push(`CAST(${value} AS REAL) <= ?`);
+        params.push(Number(filter.max));
+      }
+    }
+  }
+}
+
 function normalizeComponent(component) {
   return {
     id: component.id,
@@ -852,7 +1166,7 @@ function normalizeComponent(component) {
     ...(component.list_records ? { list_records: true } : {}),
     ...(component.presentation === "list"
       ? {
-          sort: component.sort || "last_activity",
+          ...keptSort(component),
           ...(component.source ? { source: component.source } : {}),
           ...(component.columns?.length ? { columns: component.columns } : {}),
           ...(component.page_size && component.page_size !== LIST_PAGE ? { page_size: component.page_size } : {}),
@@ -863,6 +1177,9 @@ function normalizeComponent(component) {
           ...(component.item_statuses?.length ? { item_statuses: pickStatuses(component.item_statuses, LIST_ITEM_STATUSES) } : {}),
           ...(component.run_statuses?.length ? { run_statuses: pickStatuses(component.run_statuses, LIST_RUN_STATUSES) } : {}),
           ...(component.unreplied_only ? { unreplied_only: true } : {}),
+          ...keptAttributeFilters(component),
+          ...keptColumnWidths(component),
+          ...(component.frozen_columns > 0 ? { frozen_columns: component.frozen_columns } : {}),
         }
       : {}),
   };

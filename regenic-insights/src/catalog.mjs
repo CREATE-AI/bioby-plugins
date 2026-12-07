@@ -13,7 +13,20 @@ export const DIMENSIONS = {
 };
 
 export const LIST_MEASURE = "orchestration";
-export const LIST_SORTS = ["last_activity", "last_run"];
+/** Base columns a list may sort by. A shown field sorts as `attr:<key>`. */
+export const LIST_SORTS = [
+  "last_activity",
+  "last_run",
+  "title",
+  "source",
+  "item_status",
+  "uncached_input_tokens",
+  "cache_read_tokens",
+  "cache_write_tokens",
+  "output_tokens",
+];
+/** Newest and largest first; names, statuses and fields start from the top of the alphabet or lifecycle. */
+export const LIST_SORTS_DESC = ["last_activity", "last_run", "uncached_input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens"];
 export const LIST_BASE_COLUMNS = [
   "source",
   "item_status",
@@ -25,6 +38,8 @@ export const LIST_BASE_COLUMNS = [
   "output_tokens",
   "last_activity",
 ];
+/** Calendar windows in the board's time zone; weeks start on Monday, "this" windows cover the whole week or month. */
+export const ATTRIBUTE_WITHIN = ["today", "yesterday", "this_week", "last_7_days", "this_month", "last_month", "last_30_days"];
 export const LIST_ITEM_STATUSES = ["none", "open", "running", "waiting_human", "done", "failed", "skipped"];
 export const LIST_RUN_STATUSES = ["none", "running", "waiting_human", "completed", "failed", "cancelled"];
 

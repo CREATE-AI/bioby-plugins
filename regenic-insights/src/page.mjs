@@ -179,10 +179,19 @@ export function pageHtml() {
   .trow .fill { position: absolute; left: 0; top: 3px; bottom: 3px; border-radius: 6px; background: var(--accent); opacity: .09; }
   .list { flex: 1; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
   .lscroll { flex: 1; min-height: 0; overflow: auto; }
-  .lhead, .lrow { display: grid; align-items: center; gap: 12px; padding: 0 8px; width: max-content; min-width: 100%; }
-  .lhead { height: 28px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--card); z-index: 1; }
+  .lhead, .lrow { display: grid; align-items: center; gap: 12px; padding: 0 8px 0 0; width: max-content; min-width: 100%; }
+  .lhead > :first-child, .lrow > :first-child { padding-left: 8px; }
+  .lhead { height: 28px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--card); z-index: 3; }
   .lhead > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lhead .num, .lrow .num { text-align: right; }
+  .lhead .sorter { display: inline-flex; align-items: center; gap: 3px; min-width: 0; cursor: pointer; user-select: none; }
+  .lhead .sorter.num { justify-content: flex-end; }
+  .lhead .sorter b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: inherit; }
+  .lhead .sorter svg { width: 12px; height: 12px; flex: none; opacity: 0; transition: opacity .12s; }
+  .lhead .sorter:hover { color: var(--ink-2); }
+  .lhead .sorter:hover svg { opacity: .7; }
+  .lhead .sorter.on { color: var(--ink); font-weight: 600; }
+  .lhead .sorter.on svg { opacity: 1; color: var(--accent); }
   .lbody { min-height: 0; }
   .lrow { height: 38px; border-radius: 6px; }
   .lrow:hover { background: var(--hover); }
@@ -252,8 +261,82 @@ export function pageHtml() {
   .conds { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
   .lsearch { width: 190px; height: 28px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--bg); cursor: text; }
   .lsearch:focus { border-color: var(--accent); outline: 0; background: var(--card); }
+  .lfilters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -2px 0 10px; }
+  .afilter { display: inline-flex; align-items: center; gap: 4px; height: 26px; max-width: 280px; padding: 0 7px 0 10px; border: 1px dashed var(--line-2); border-radius: 99px; color: var(--ink-2); font-size: 12px; white-space: nowrap; transition: background .12s, border-color .12s, color .12s; }
+  .afilter:hover { border-color: var(--muted); background: var(--hover); color: var(--ink); }
+  .afilter svg { width: 12px; height: 12px; color: var(--muted); }
+  .afilter.open { border-style: solid; border-color: var(--accent); color: var(--ink); }
+  .afilter.on { border: 1px solid transparent; background: var(--accent-soft); color: var(--accent); padding-right: 3px; }
+  .afilter.on:hover { border-color: rgba(51, 112, 255, .28); }
+  .afilter .k { opacity: .78; }
+  .afilter .v { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+  .afilter .x { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 99px; }
+  .afilter .x:hover { background: rgba(51, 112, 255, .16); }
+  .afilter .x svg { width: 11px; height: 11px; color: currentColor; }
+  .lfilters .reset { height: 26px; padding: 0 6px; border-radius: 6px; color: var(--muted); font-size: 12px; }
+  .lfilters .reset:hover { background: var(--hover); color: var(--ink); }
+  .apop { position: absolute; z-index: 6; width: 260px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--raise); box-shadow: var(--shadow-lg); font-size: 12.5px; animation: pop-in .12s ease-out; }
+  @keyframes pop-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+  .apop .ptitle { display: flex; align-items: baseline; gap: 6px; padding: 6px 8px 8px; font-weight: 600; color: var(--ink); }
+  .apop .ptitle small { color: var(--muted); font-size: 11.5px; font-weight: 400; }
+  .apop .pfield { width: 100%; height: 30px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg); color: var(--ink); }
+  .apop .pfield:focus { outline: 0; border-color: var(--accent); background: var(--card); }
+  .apop .pbody { padding: 0 2px; }
+  .apop .opts { max-height: 240px; margin-top: 4px; overflow: auto; }
+  .apop .opt { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 8px; border-radius: 7px; color: var(--ink); cursor: pointer; }
+  .apop .opt:hover { background: var(--hover); }
+  .apop .opt input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); flex: none; }
+  .apop .opt span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .apop .opt em { margin-left: auto; color: var(--muted); font-size: 11.5px; font-style: normal; }
+  .apop .sub { padding: 10px 8px 2px; color: var(--muted); font-size: 11.5px; }
+  .apop .empty { display: block; padding: 12px 8px; color: var(--muted); text-align: center; }
+  .apop .range { display: flex; flex-direction: column; gap: 8px; padding: 2px 2px 4px; }
+  .apop .range label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 11.5px; }
+  .apop .pair { display: flex; align-items: center; gap: 6px; }
+  .apop .pair > span { color: var(--muted); }
+  .apop .pfoot { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; padding: 6px 2px 0; border-top: 1px solid var(--line); }
+  .apop .pfoot button { height: 26px; padding: 0 8px; border-radius: 6px; color: var(--ink-2); font-size: 12px; }
+  .apop .pfoot button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+  .apop .pfoot button:disabled { color: var(--muted); opacity: .6; cursor: default; }
+  .apop .pfoot .count { color: var(--muted); font-size: 11.5px; }
+  .apop .ptitle .pop-op { margin-left: auto; height: 24px; padding: 0 4px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--card); color: var(--ink-2); font-size: 12px; font-weight: 400; cursor: pointer; }
+  .apop .pnote { margin: 0; padding: 10px 8px 6px; color: var(--muted); }
+  .apop .phint { padding: 2px 8px 0; color: var(--muted); font-size: 11.5px; }
+  .apop .quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 0 2px 8px; }
+  .apop .quick button { height: 26px; border-radius: 6px; background: var(--bg); color: var(--ink-2); font-size: 12px; text-align: center; }
+  .apop .quick button:hover { background: var(--hover); color: var(--ink); }
+  .apop .quick button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .hpop { width: 188px; padding: 4px; }
+  .hpop .mi { display: flex; align-items: center; gap: 9px; width: 100%; height: 30px; padding: 0 8px; border-radius: 7px; color: var(--ink); }
+  .hpop .mi:hover { background: var(--hover); }
+  .hpop .mi svg { width: 14px; height: 14px; color: var(--muted); }
+  .hpop .mi.on, .hpop .mi.on svg { color: var(--accent); font-weight: 600; }
+  .hpop .mi.danger:hover { color: var(--bad); }
+  .hpop hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--line); }
+  .vstate { display: inline-flex; align-items: center; gap: 2px; height: 28px; padding: 0 3px 0 10px; border-radius: 7px; background: var(--accent-soft); color: var(--accent); font-size: 12px; white-space: nowrap; }
+  .vstate .vlabel { margin-right: 4px; }
+  .vstate button { height: 22px; padding: 0 8px; border-radius: 5px; color: var(--ink-2); font-size: 12px; }
+  .vstate button:hover { background: rgba(51, 112, 255, .12); color: var(--ink); }
+  .vstate button.save { background: var(--accent); color: var(--accent-ink); font-weight: 500; }
+  .vstate button.save:hover { filter: brightness(1.08); color: var(--accent-ink); }
+  .lhead, .lrow { --rowbg: var(--card); }
+  .lrow:hover { --rowbg: var(--hover); }
+  .lhead > .hcell { display: flex; align-items: center; gap: 2px; position: relative; height: 100%; overflow: visible; }
+  .lhead > .hcell.num { justify-content: flex-end; }
+  .lhead .hcell > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lhead .hmenu { display: grid; place-items: center; width: 18px; height: 18px; flex: none; border-radius: 4px; color: var(--muted); opacity: 0; transition: opacity .12s; }
+  .lhead .hmenu svg { width: 12px; height: 12px; }
+  .lhead .hcell:hover .hmenu, .lhead .hcell.open .hmenu { opacity: 1; }
+  .lhead .hmenu:hover, .lhead .hcell.open .hmenu { background: var(--hover); color: var(--ink); }
+  .lhead .grip { position: absolute; top: 4px; bottom: 4px; right: -9px; width: 6px; z-index: 2; cursor: col-resize; border-radius: 3px; }
+  .lhead .grip:hover, .widget.resizing .grip.on { background: var(--accent); opacity: .5; }
+  .widget.resizing, .widget.resizing * { cursor: col-resize !important; user-select: none; }
+  .lhead > .frz, .lrow > .frz { position: sticky; z-index: 1; background: var(--rowbg); box-shadow: 12px 0 0 var(--rowbg); }
+  .lrow > .frz:first-child { border-radius: 6px 0 0 6px; }
+  .list.scrolled .frz-end { box-shadow: 12px 0 0 var(--rowbg), 13px 0 0 var(--line); }
   .preview { height: 210px; display: flex; flex-direction: column; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
   .preview .head { cursor: default; }
+  .preview .hmenu, .preview .grip { display: none; }
   [hidden] { display: none !important; }
 
   .detail-list button { display: flex; width: 100%; align-items: center; gap: 12px; padding: 10px 8px; border-radius: 8px; border-bottom: 1px solid var(--line); }
@@ -300,8 +383,8 @@ export function pageHtml() {
     </div>
     <div class="section" id="f-lsource"><label for="d-lsource">渠道</label><select class="select" id="d-lsource"></select></div>
     <div class="section" id="f-lfields"><div class="label">显示的列<span class="hint">会话名称始终显示</span></div><div class="checks" id="d-lfields"></div></div>
-    <div class="section" id="f-lsort"><div class="label">排序</div>
-      <div class="seg full" id="d-lsort"><button type="button" data-v="last_activity">最近活动</button><button type="button" data-v="last_run">最近运行</button></div>
+    <div class="section" id="f-lsort"><div class="label">排序<span class="hint">也可以直接点表头</span></div>
+      <div style="display:flex; gap:8px"><select class="select" id="d-lsort" style="flex:1"></select><div class="seg" id="d-ldir"><button type="button" data-v="asc">升序</button><button type="button" data-v="desc">降序</button></div></div>
     </div>
     <div class="section" id="f-litem"><div class="label">编排状态<span class="hint">不选即全部</span></div><div class="pills" id="d-litem"></div></div>
     <div class="section" id="f-lrun"><div class="label">最近运行<span class="hint">不选即全部</span></div><div class="pills" id="d-lrun"></div></div>
@@ -349,6 +432,13 @@ const ICON = {
   rename: '<svg viewBox="0 0 24 24"><path d="M4 7V5h16v2M12 5v14M9 19h6"/></svg>',
   reset: '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.5-5.8L4 8.5"/><path d="M4 4v4.5h4.5"/></svg>',
   list: '<svg viewBox="0 0 24 24"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.75" cy="6.5" r=".9"/><circle cx="4.75" cy="12" r=".9"/><circle cx="4.75" cy="17.5" r=".9"/></svg>',
+  down: '<svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg>',
+  up: '<svg viewBox="0 0 24 24"><path d="M7 14l5-5 5 5"/></svg>',
+  sort: '<svg viewBox="0 0 24 24"><path d="M8 9.5l4-4 4 4M8 14.5l4 4 4-4"/></svg>',
+  filter: '<svg viewBox="0 0 24 24"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z"/></svg>',
+  pin: '<svg viewBox="0 0 24 24"><path d="M9 4h6M10 4v6l-3 4h10l-3-4V4M12 14v6"/></svg>',
+  hide: '<svg viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6c1.6 0 3 .5 4.2 1.2M21 12s-3.5 6-9 6c-1.6 0-3-.5-4.2-1.2M4 20L20 4"/></svg>',
+  width: '<svg viewBox="0 0 24 24"><path d="M4 12h16M7.5 8.5L4 12l3.5 3.5M16.5 8.5L20 12l-3.5 3.5"/></svg>',
   prev: '<svg viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6"/></svg>',
   next: '<svg viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6"/></svg>'
 };
@@ -363,6 +453,10 @@ const RUN_FILTERS = [["none", "没有运行"], ["running", "运行中"], ["waiti
 const listOffsets = {};
 const listKeywords = {};
 const listTickets = {};
+const viewEdits = {};
+const VIEW_FIELDS = ["sort", "sort_dir", "attribute_filters"];
+const LIST_FROZEN_MAX = 5;
+const WITHIN = [["today", "今天"], ["yesterday", "昨天"], ["this_week", "本周"], ["last_7_days", "近 7 天"], ["this_month", "本月"], ["last_month", "上月"], ["last_30_days", "近 30 天"]];
 const MEASURES = [
   ["run_count", "运行次数", "work_runs", true],
   ["failure_rate", "失败率", "work_runs", false],
@@ -415,8 +509,72 @@ function labelOf(measure) { const row = meta(measure); return row ? row[1] : mea
 function sourceLabel(source) { return SOURCE_NAMES[source] || source || "—"; }
 function declaredFields(source) { return FIELD_NAMES[source] || []; }
 function fieldLabel(source, key) {
-  const found = declaredFields(source).filter(function (field) { return field.key === key; })[0];
-  return (found && found.label) || key;
+  return fieldMeta(source, key).label;
+}
+function fieldMeta(source, key) {
+  const found = declaredFields(source).filter(function (field) { return field.key === key; })[0] || {};
+  const options = Array.isArray(found.options) ? found.options.filter(function (option) {
+    return option && typeof option.value === "string" && option.value && typeof option.label === "string" && option.label;
+  }) : [];
+  const typed = found.type === "number" || found.type === "date" || found.type === "datetime" || (found.type === "enum" && options.length);
+  return { key: key, label: found.label || key, type: typed ? found.type : "text", options: typed && found.type === "enum" ? options : [] };
+}
+function attributeText(source, key, value) {
+  if (!value) return "";
+  const field = fieldMeta(source, key);
+  if (field.type === "enum") {
+    const option = field.options.filter(function (item) { return item.value === value; })[0];
+    return option ? option.label : value;
+  }
+  if (field.type === "datetime") return clock(value) || value;
+  return value;
+}
+function optionLabel(field, value) {
+  const option = (field.options || []).filter(function (item) { return item.value === value; })[0];
+  return option ? option.label : value;
+}
+function withinLabel(within) {
+  const found = WITHIN.filter(function (row) { return row[0] === within; })[0];
+  return found ? found[1] : within;
+}
+function edgeText(field, value) {
+  if (!value) return "";
+  return field.type === "datetime" ? (clock(value) || value) : value;
+}
+function filterCaption(filter, field) {
+  if (!filter) return "";
+  if (filter.empty === true) return "为空";
+  if (filter.empty === false) return "不为空";
+  if (filter.within) return withinLabel(filter.within);
+  if (filter.any_of) {
+    const first = optionLabel(field, filter.any_of[0]);
+    return filter.any_of.length === 1 ? first : first + " 等 " + filter.any_of.length + " 项";
+  }
+  if (filter.contains) return "包含“" + filter.contains + "”";
+  if (filter.from && filter.to) return filter.from === filter.to ? edgeText(field, filter.from) : edgeText(field, filter.from) + " 至 " + edgeText(field, filter.to);
+  if (filter.from) return edgeText(field, filter.from) + " 起";
+  if (filter.to) return "到 " + edgeText(field, filter.to);
+  if (filter.min && filter.max) return filter.min + " – " + filter.max;
+  if (filter.min) return "≥ " + filter.min;
+  if (filter.max) return "≤ " + filter.max;
+  return "";
+}
+function chipInner(component, key) {
+  const field = fieldMeta(listScope(component), key);
+  const filter = (component.attribute_filters || {})[key];
+  if (!filter) return "<span>" + esc(field.label) + "</span>" + ICON.down;
+  return '<span class="k">' + esc(field.label) + '：</span><span class="v">' + esc(filterCaption(filter, field)) + "</span>" +
+    '<span class="x" data-aclear="' + esc(key) + '" title="清除这个筛选">' + ICON.close + "</span>";
+}
+function attributeFilterBar(component) {
+  const source = listScope(component);
+  const columns = component.columns || [];
+  if (!source || !columns.length) return "";
+  const active = Object.keys(component.attribute_filters || {}).length;
+  return '<div class="lfilters">' + columns.map(function (key) {
+    const on = Boolean((component.attribute_filters || {})[key]);
+    return '<button type="button" class="afilter' + (on ? " on" : "") + '" data-afilter="' + esc(key) + '">' + chipInner(component, key) + "</button>";
+  }).join("") + (active > 1 ? '<button type="button" class="reset" data-areset>清除全部</button>' : "") + "</div>";
 }
 function orderFields(source, fields) {
   const order = declaredFields(source).map(function (field) { return field.key; });
@@ -623,7 +781,46 @@ function startRename(id) {
   paintChrome();
 }
 
-function draft() {
+function stableJson(value) {
+  if (Array.isArray(value)) return "[" + value.map(stableJson).join(",") + "]";
+  if (value && typeof value === "object") {
+    return "{" + Object.keys(value).sort().map(function (key) { return JSON.stringify(key) + ":" + stableJson(value[key]); }).join(",") + "}";
+  }
+  return JSON.stringify(value);
+}
+function savedComponent(id) {
+  return current.components.filter(function (item) { return item.id === id; })[0];
+}
+function viewSnapshot(component) {
+  const sort = sortOf(component);
+  const snapshot = { sort: sort };
+  if (component.sort_dir && component.sort_dir !== naturalDir(sort)) snapshot.sort_dir = component.sort_dir;
+  if (component.attribute_filters && Object.keys(component.attribute_filters).length) {
+    snapshot.attribute_filters = JSON.parse(JSON.stringify(component.attribute_filters));
+  }
+  return snapshot;
+}
+function setView(component, snapshot) {
+  VIEW_FIELDS.forEach(function (field) { delete component[field]; });
+  Object.assign(component, JSON.parse(JSON.stringify(snapshot)));
+}
+/** Lists carry a working copy so sort and filter clicks stay on screen until someone saves them. */
+function viewed(component) {
+  if (component.presentation !== "list") return component;
+  const copy = JSON.parse(JSON.stringify(component));
+  const edits = viewEdits[listKey(component.id)];
+  if (edits) setView(copy, edits);
+  return copy;
+}
+function syncEdits(component) {
+  const saved = savedComponent(component.id);
+  const key = listKey(component.id);
+  const mine = viewSnapshot(component);
+  if (!saved || stableJson(mine) === stableJson(viewSnapshot(saved))) delete viewEdits[key];
+  else viewEdits[key] = mine;
+}
+
+function draft(savedOnly) {
   return {
     id: current.id,
     title: current.title,
@@ -634,7 +831,7 @@ function draft() {
       channel: current.filter.channel || "",
       recipe_id: current.filter.recipe_id || ""
     },
-    components: current.components,
+    components: savedOnly ? current.components : current.components.map(viewed),
     layout: current.layout
   };
 }
@@ -646,7 +843,7 @@ function persist() {
   saveTimer = setTimeout(saveNow, 500);
 }
 async function saveNow() {
-  const body = draft();
+  const body = draft(true);
   const saved = boards.filter(function (board) { return board.id === body.id; })[0];
   if (urlRecipe && body.filter.recipe_id === urlRecipe && !(saved && saved._savedRecipe === urlRecipe)) body.filter.recipe_id = "";
   const result = await api("/api/boards/" + encodeURIComponent(body.id), "PUT", body);
@@ -704,8 +901,9 @@ function render(result, tickets) {
   }
   const started = tickets || {};
   current.layout.forEach(function (cell) {
-    const component = current.components.filter(function (item) { return item.id === cell.component_id; })[0];
-    if (!component) return;
+    const saved = current.components.filter(function (item) { return item.id === cell.component_id; })[0];
+    if (!saved) return;
+    const component = viewed(saved);
     const key = listKey(component.id);
     const moved = component.presentation === "list" && (listTickets[key] || 0) !== (started[component.id] || 0);
     const data = moved ? { loading: true } : (byId[component.id] || {});
@@ -717,6 +915,8 @@ function render(result, tickets) {
     if (component.presentation === "list") {
       bindPager(card, component);
       bindSearch(card, component);
+      bindAttributeFilters(card, component);
+      paintViewState(card, component);
       if (moved) loadPage(card, component, listOffsets[key] || 0);
     }
     bindMove(card, cell);
@@ -736,10 +936,12 @@ function cardHtml(component, data, withTools) {
   const conditions = component.presentation === "list" ? listConditions(component) : "";
   const list = component.presentation === "list"
     ? (conditions ? '<span class="conds" title="' + esc(conditions) + '">' + esc(conditions) + "</span>" : "") +
+      (withTools ? '<span class="vstate" hidden></span>' : "") +
       (withTools ? '<input class="lsearch" type="search" placeholder="搜索会话" value="' + esc(listKeywords[listKey(component.id)] || "") + '">' : "")
     : "";
   const heading = component.presentation === "list" ? listHeading(component) : (component.title || labelOf(component.measure));
-  return '<header class="head"><h3>' + esc(heading) + "</h3>" + list + tools + "</header>" +
+  const filterRow = component.presentation === "list" && withTools ? attributeFilterBar(component) : "";
+  return '<header class="head"><h3>' + esc(heading) + "</h3>" + list + tools + "</header>" + filterRow +
     '<div class="body">' + chartHtml(component, namedSplit(component, data)) + "</div>" +
     (data.note ? '<p class="note">' + ICON.info + "<span>" + esc(data.note) + "</span></p>" : "") +
     (withTools ? '<span class="resize" title="拖动调整大小"></span>' : "");
@@ -951,6 +1153,41 @@ const LIST_BASE = [
   ["last_activity", "最近活动", "104px", function (row) { return "<time>" + esc(clock(row.last_activity_at)) + "</time>"; }]
 ];
 const NUMERIC_COLUMNS = ["uncached_input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens"];
+const COLUMN_SORT = {
+  source: "source",
+  item_status: "item_status",
+  run: "last_run",
+  uncached_input_tokens: "uncached_input_tokens",
+  cache_read_tokens: "cache_read_tokens",
+  cache_write_tokens: "cache_write_tokens",
+  output_tokens: "output_tokens",
+  last_activity: "last_activity"
+};
+const SORTS_DESC = ["last_activity", "last_run", "uncached_input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens"];
+function sortOf(component) { return component.sort || "last_activity"; }
+function naturalDir(sort) { return SORTS_DESC.indexOf(sort) >= 0 ? "desc" : "asc"; }
+function sortDirOf(component) {
+  return component.sort_dir === "asc" || component.sort_dir === "desc" ? component.sort_dir : naturalDir(sortOf(component));
+}
+function sortHead(component, sort, label, numeric) {
+  if (!sort) return '<span class="' + (numeric ? "num" : "") + '" title="' + esc(label) + '">' + esc(label) + "</span>";
+  const active = sortOf(component) === sort;
+  const dir = active ? sortDirOf(component) : "";
+  const hint = active ? (dir === "asc" ? "升序，点击改为降序" : "降序，点击改为升序") : "点击按这一列排序";
+  return '<span class="sorter' + (numeric ? " num" : "") + (active ? " on" : "") + '" data-sort="' + esc(sort) + '" title="' + esc(label + "：" + hint) + '">' +
+    "<b>" + esc(label) + "</b>" + (active ? (dir === "asc" ? ICON.up : ICON.down) : ICON.sort) + "</span>";
+}
+
+function columnWidth(component, id, fallback) {
+  const width = (component.column_widths || {})[id];
+  return Number.isInteger(width) ? width + "px" : fallback;
+}
+function headCell(component, id, sort, label, numeric, index) {
+  return '<span class="hcell' + (numeric ? " num" : "") + '" data-col="' + esc(id) + '" data-index="' + index + '">' +
+    sortHead(component, sort, label, numeric) +
+    '<button type="button" class="hmenu" data-hmenu title="列操作">' + ICON.down + "</button>" +
+    '<i class="grip" data-grip title="拖动调整列宽，双击恢复"></i></span>';
+}
 
 function shownBase(component) {
   return Array.isArray(component.base_columns) ? component.base_columns : LIST_BASE.map(function (column) { return column[0]; });
@@ -965,16 +1202,18 @@ function listColumns(component, data) {
   const attributes = (component.columns || []).filter(function (key) { return present[key]; }).map(function (key) {
     return {
       key: key,
+      id: "attr:" + key,
       label: present[key],
-      width: "140px",
-      cell: function (row) { return softCell((row.attributes || {})[key]); }
+      width: columnWidth(component, "attr:" + key, "140px"),
+      sort: "attr:" + key,
+      cell: function (row) { return softCell(attributeText(scope, key, (row.attributes || {})[key] || "")); }
     };
   });
   const base = LIST_BASE.filter(function (column) {
     if (column[0] === "source" && oneChannel) return false;
     return shown.indexOf(column[0]) >= 0;
   }).map(function (column) {
-    return { key: column[0], label: column[1], width: column[2], cell: column[3] };
+    return { key: column[0], id: column[0], label: column[1], width: columnWidth(component, column[0], column[2]), sort: COLUMN_SORT[column[0]] || "", cell: column[3] };
   });
   const source = base.filter(function (column) { return column.key === "source"; });
   const rest = base.filter(function (column) { return column.key !== "source"; });
@@ -991,11 +1230,11 @@ function listHtml(component, data) {
   const limit = data.limit || 20;
   const pages = Math.max(1, Math.ceil(total / limit));
   const page = Math.floor(offset / limit) + 1;
-  const template = "grid-template-columns:" + ["260px"].concat(columns.map(function (column) { return column.width; })).join(" ");
-  const head = columns.map(function (column) {
-    return '<span class="' + (NUMERIC_COLUMNS.indexOf(column.key) >= 0 ? "num" : "") + '" title="' + esc(column.label) + '">' + esc(column.label) + "</span>";
+  const template = "grid-template-columns:" + [columnWidth(component, "title", "260px")].concat(columns.map(function (column) { return column.width; })).join(" ");
+  const head = columns.map(function (column, index) {
+    return headCell(component, column.id, column.sort, column.label, NUMERIC_COLUMNS.indexOf(column.key) >= 0, index + 1);
   }).join("");
-  return '<div class="list' + (oneChannel ? " is-one" : "") + '"><div class="lscroll"><div class="lhead" style="' + template + '"><span>会话</span>' +
+  return '<div class="list' + (oneChannel ? " is-one" : "") + '"><div class="lscroll"><div class="lhead" style="' + template + '">' + headCell(component, "title", "title", "会话", false, 0) +
     head + '</div><div class="lbody">' +
     rows.map(function (row) {
       return '<button type="button" class="lrow" style="' + template + '" data-key="' + esc(row.key) + '" data-target="thread" data-id="' + esc(row.record_id) + '" title="' + esc(row.label) + '">' +
@@ -1036,8 +1275,511 @@ function bindSearch(card, component) {
     }, 300);
   };
 }
+function writeAttributeFilter(component, key, filter) {
+  const next = Object.assign({}, component.attribute_filters || {});
+  if (filter) next[key] = filter;
+  else delete next[key];
+  if (Object.keys(next).length) component.attribute_filters = next;
+  else delete component.attribute_filters;
+}
+function repaintFilterRow(card, component) {
+  const row = card.querySelector(".lfilters");
+  if (!row) return;
+  const open = card.querySelector(".apop");
+  const wrap = document.createElement("div");
+  wrap.innerHTML = attributeFilterBar(component);
+  const next = wrap.firstChild;
+  if (!next) {
+    row.remove();
+    return;
+  }
+  row.replaceWith(next);
+  if (open) {
+    const chip = next.querySelector('[data-afilter="' + open.dataset.field + '"]');
+    if (chip) chip.classList.add("open");
+  }
+  bindAttributeFilters(card, component);
+}
+function commitAttributeFilter(card, component, key, filter) {
+  writeAttributeFilter(component, key, filter);
+  repaintFilterRow(card, component);
+  editView(card, component);
+}
+function editView(card, component) {
+  syncEdits(component);
+  paintViewState(card, component);
+  loadPage(card, component, 0);
+}
+function paintViewState(card, component) {
+  const node = card.querySelector(".vstate");
+  if (!node) return;
+  const dirty = Boolean(viewEdits[listKey(component.id)]);
+  node.hidden = !dirty;
+  node.innerHTML = dirty
+    ? '<span class="vlabel" title="筛选和排序只在这里生效，保存后才会写进看板">视图已修改</span>' +
+      '<button type="button" data-vreset>还原</button><button type="button" class="save" data-vsave>保存</button>'
+    : "";
+  if (!dirty) return;
+  node.onclick = function (event) { event.stopPropagation(); };
+  node.querySelector("[data-vsave]").onclick = function () {
+    const saved = savedComponent(component.id);
+    if (saved) setView(saved, viewSnapshot(component));
+    delete viewEdits[listKey(component.id)];
+    persist();
+    paintViewState(card, component);
+  };
+  node.querySelector("[data-vreset]").onclick = function () {
+    const saved = savedComponent(component.id);
+    delete viewEdits[listKey(component.id)];
+    if (saved) setView(component, viewSnapshot(saved));
+    closeFilterPopovers();
+    repaintFilterRow(card, component);
+    paintViewState(card, component);
+    loadPage(card, component, 0);
+  };
+}
+function closeFilterPopovers() {
+  document.querySelectorAll(".apop").forEach(function (node) { node.remove(); });
+  document.querySelectorAll(".afilter.open, .hcell.open").forEach(function (node) { node.classList.remove("open"); });
+}
+function utcStamp(localValue) {
+  if (!localValue) return "";
+  const date = new Date(localValue);
+  if (isNaN(date.getTime())) return "";
+  return date.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+function localStamp(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (isNaN(date.getTime())) return "";
+  const pad = function (number) { return (number < 10 ? "0" : "") + number; };
+  return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate()) + "T" + pad(date.getHours()) + ":" + pad(date.getMinutes());
+}
+function bindAttributeFilters(card, component) {
+  const reset = card.querySelector("[data-areset]");
+  if (reset) {
+    reset.onclick = function (event) {
+      event.stopPropagation();
+      closeFilterPopovers();
+      delete component.attribute_filters;
+      repaintFilterRow(card, component);
+      editView(card, component);
+    };
+  }
+  card.querySelectorAll("[data-afilter]").forEach(function (button) {
+    button.onclick = function (event) {
+      event.stopPropagation();
+      const key = button.dataset.afilter;
+      if (event.target.closest("[data-aclear]")) {
+        closeFilterPopovers();
+        commitAttributeFilter(card, component, key, null);
+        return;
+      }
+      const open = card.querySelector(".apop");
+      const same = open && open.dataset.field === key;
+      closeFilterPopovers();
+      if (same) return;
+      const pop = document.createElement("div");
+      pop.className = "apop";
+      pop.dataset.field = key;
+      pop.onpointerdown = function (press) { press.stopPropagation(); };
+      pop.onclick = function (press) { press.stopPropagation(); };
+      card.appendChild(pop);
+      button.classList.add("open");
+      paintAttributePopover(pop, card, component, key);
+      placePopover(pop, card, button);
+    };
+  });
+}
+function placePopover(pop, card, button) {
+  const rect = button.getBoundingClientRect();
+  const host = card.getBoundingClientRect();
+  const width = pop.offsetWidth || 260;
+  const left = Math.min(Math.max(0, rect.left - host.left), Math.max(0, host.width - width - 8));
+  pop.style.left = left + "px";
+  pop.style.top = (rect.bottom - host.top + 6) + "px";
+}
+const MATCH_OP = { enum: "是其中之一", text: "包含", number: "介于", date: "在时间段内", datetime: "在时间段内" };
+function filterMode(filter) {
+  return filter.empty === true ? "empty" : filter.empty === false ? "filled" : "match";
+}
+function popoverShell(field, body, hint, mode) {
+  const ops = [["match", MATCH_OP[field.type] || "包含"], ["empty", "为空"], ["filled", "不为空"]];
+  return '<div class="ptitle">' + esc(field.label) + '<select class="pop-op" title="条件">' + ops.map(function (op) {
+      return '<option value="' + op[0] + '"' + (op[0] === mode ? " selected" : "") + ">" + op[1] + "</option>";
+    }).join("") + "</select></div>" +
+    '<div class="pbody">' + body + "</div>" + (hint ? '<div class="phint">' + esc(hint) + "</div>" : "") +
+    '<div class="pfoot"><button type="button" data-clear>清除</button><span class="count"></span></div>';
+}
+function setFootCount(pop, text) {
+  const node = pop.querySelector(".count");
+  if (node) node.textContent = text || "";
+}
+function optionRows(choices, selected) {
+  return choices.map(function (choice) {
+    return '<label class="opt" data-label="' + esc(String(choice.label).toLowerCase()) + '"><input type="checkbox" value="' + esc(choice.value) + '"' +
+      (selected.indexOf(choice.value) >= 0 ? " checked" : "") + "><span>" + esc(choice.label) + "</span>" +
+      (choice.note ? "<em>" + esc(choice.note) + "</em>" : "") + "</label>";
+  }).join("");
+}
+function bindFinder(pop) {
+  const finder = pop.querySelector("[data-find]");
+  if (!finder) return;
+  finder.oninput = function () {
+    const text = finder.value.trim().toLowerCase();
+    pop.querySelectorAll(".opt").forEach(function (row) {
+      row.hidden = Boolean(text) && row.dataset.label.indexOf(text) < 0;
+    });
+  };
+  setTimeout(function () { finder.focus(); }, 0);
+}
+function paintAttributePopover(pop, card, component, key) {
+  const source = listScope(component);
+  const field = fieldMeta(source, key);
+  const filter = (component.attribute_filters || {})[key] || {};
+  const commit = function (next) { commitAttributeFilter(card, component, key, next); };
+  const clearButton = function () { return pop.querySelector("[data-clear]"); };
+  const mode = filterMode(filter);
+  const paint = function (body, hint) {
+    pop.innerHTML = popoverShell(field, body, hint, mode);
+    pop.querySelector(".pop-op").onchange = function (event) {
+      const next = event.target.value;
+      commit(next === "match" ? null : { empty: next === "empty" });
+      paintAttributePopover(pop, card, component, key);
+    };
+  };
+  if (mode !== "match") {
+    paint('<p class="pnote">只看「' + esc(field.label) + "」" + (mode === "empty" ? "没有填写" : "已经填写") + "的会话。</p>");
+    clearButton().onclick = function () {
+      commit(null);
+      paintAttributePopover(pop, card, component, key);
+    };
+    return;
+  }
+  if (field.type === "enum") {
+    const finder = field.options.length > 8 ? '<input class="pfield" type="search" data-find placeholder="查找选项">' : "";
+    paint(finder + '<div class="opts">' + (field.options.length
+      ? optionRows(field.options, filter.any_of || [])
+      : '<span class="empty">没有可选项</span>') + "</div>");
+    bindFinder(pop);
+    const read = function () {
+      const chosen = Array.prototype.map.call(pop.querySelectorAll(".opt input:checked"), function (input) { return input.value; });
+      setFootCount(pop, chosen.length ? "已选 " + chosen.length + " 项" : "");
+      clearButton().disabled = !chosen.length;
+      commit(chosen.length ? { any_of: chosen } : null);
+    };
+    pop.querySelectorAll(".opt input").forEach(function (input) { input.onchange = read; });
+    const picked = (filter.any_of || []).length;
+    setFootCount(pop, picked ? "已选 " + picked + " 项" : "");
+    clearButton().disabled = !picked;
+    clearButton().onclick = function () {
+      pop.querySelectorAll(".opt input").forEach(function (input) { input.checked = false; });
+      read();
+    };
+    return;
+  }
+  if (field.type === "date" || field.type === "datetime") {
+    const local = field.type === "datetime";
+    const kind = local ? "datetime-local" : "date";
+    const from = local ? localStamp(filter.from) : (filter.from || "");
+    const to = local ? localStamp(filter.to) : (filter.to || "");
+    paint('<div class="quick">' + WITHIN.map(function (row) {
+        return '<button type="button" data-within="' + row[0] + '"' + (filter.within === row[0] ? ' class="on"' : "") + ">" + row[1] + "</button>";
+      }).join("") + "</div>" +
+      '<div class="range">' +
+      '<label>从<input class="pfield" type="' + kind + '" data-edge="from" value="' + esc(from) + '"></label>' +
+      '<label>到<input class="pfield" type="' + kind + '" data-edge="to" value="' + esc(to) + '"></label></div>',
+      local ? "自定义按本机时区，两端都含" : "自定义时两端都含");
+    const markWithin = function (within) {
+      pop.querySelectorAll("[data-within]").forEach(function (button) { button.classList.toggle("on", button.dataset.within === within); });
+    };
+    const read = function () {
+      const next = {};
+      pop.querySelectorAll("[data-edge]").forEach(function (input) {
+        const value = local ? utcStamp(input.value) : input.value;
+        if (value) next[input.dataset.edge] = value;
+      });
+      markWithin("");
+      clearButton().disabled = !(next.from || next.to);
+      commit(next.from || next.to ? next : null);
+    };
+    pop.querySelectorAll("[data-edge]").forEach(function (input) { input.onchange = read; });
+    pop.querySelectorAll("[data-within]").forEach(function (button) {
+      button.onclick = function () {
+        const within = button.classList.contains("on") ? "" : button.dataset.within;
+        pop.querySelectorAll("[data-edge]").forEach(function (input) { input.value = ""; });
+        markWithin(within);
+        clearButton().disabled = !within;
+        commit(within ? { within: within } : null);
+      };
+    });
+    clearButton().disabled = !(filter.from || filter.to || filter.within);
+    clearButton().onclick = function () {
+      pop.querySelectorAll("[data-edge]").forEach(function (input) { input.value = ""; });
+      read();
+    };
+    return;
+  }
+  if (field.type === "number") {
+    paint('<div class="range"><div class="pair">' +
+      '<input class="pfield" type="text" inputmode="decimal" data-edge="min" placeholder="最小" value="' + esc(filter.min || "") + '"><span>–</span>' +
+      '<input class="pfield" type="text" inputmode="decimal" data-edge="max" placeholder="最大" value="' + esc(filter.max || "") + '"></div></div>', "两端都含");
+    let typing = null;
+    const read = function () {
+      const next = {};
+      let pending = false;
+      pop.querySelectorAll("[data-edge]").forEach(function (input) {
+        const value = input.value.trim();
+        if (!value) return;
+        if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) pending = true;
+        else next[input.dataset.edge] = value;
+      });
+      setFootCount(pop, pending ? "请输入数字" : "");
+      if (pending) return;
+      clearButton().disabled = !(next.min || next.max);
+      commit(next.min || next.max ? next : null);
+    };
+    pop.querySelectorAll("[data-edge]").forEach(function (input) {
+      input.oninput = function () { clearTimeout(typing); typing = setTimeout(read, 300); };
+    });
+    clearButton().disabled = !(filter.min || filter.max);
+    clearButton().onclick = function () {
+      pop.querySelectorAll("[data-edge]").forEach(function (input) { input.value = ""; });
+      read();
+    };
+    setTimeout(function () { pop.querySelector("[data-edge]").focus(); }, 0);
+    return;
+  }
+  paint(
+    '<input class="pfield" type="search" data-contains placeholder="包含的文字" value="' + esc(filter.contains || "") + '">' +
+    '<div class="sub">或者选择已有的值</div><div class="opts"><span class="empty">正在读取…</span></div>');
+  const box = pop.querySelector(".opts");
+  const input = pop.querySelector("[data-contains]");
+  const active = function () { return Boolean(input.value.trim()) || Boolean(box.querySelector("input:checked")); };
+  let typing = null;
+  input.oninput = function () {
+    box.querySelectorAll("input").forEach(function (choice) { choice.checked = false; });
+    setFootCount(pop, "");
+    clearTimeout(typing);
+    typing = setTimeout(function () {
+      const text = input.value.trim();
+      clearButton().disabled = !active();
+      commit(text ? { contains: text } : null);
+    }, 300);
+  };
+  clearButton().disabled = !(filter.contains || (filter.any_of || []).length);
+  clearButton().onclick = function () {
+    input.value = "";
+    box.querySelectorAll("input").forEach(function (choice) { choice.checked = false; });
+    setFootCount(pop, "");
+    clearButton().disabled = true;
+    commit(null);
+  };
+  setTimeout(function () { input.focus(); }, 0);
+  api("/api/attribute-values?source=" + encodeURIComponent(source) + "&key=" + encodeURIComponent(key)).then(function (result) {
+    if (!pop.isConnected) return;
+    const values = Array.isArray(result) ? result : [];
+    const chosen = filter.any_of || [];
+    box.innerHTML = values.length
+      ? optionRows(values.map(function (value) { return { value: value, label: value }; }), chosen)
+      : '<span class="empty">还没有出现过的值</span>';
+    if (chosen.length) setFootCount(pop, "已选 " + chosen.length + " 项");
+    box.querySelectorAll("input").forEach(function (choice) {
+      choice.onchange = function () {
+        input.value = "";
+        const picked = Array.prototype.map.call(box.querySelectorAll("input:checked"), function (item) { return item.value; });
+        setFootCount(pop, picked.length ? "已选 " + picked.length + " 项" : "");
+        clearButton().disabled = !picked.length;
+        commit(picked.length ? { any_of: picked } : null);
+      };
+    });
+  });
+}
+
+function bindSort(card, component) {
+  card.querySelectorAll(".lhead [data-sort]").forEach(function (head) {
+    head.onclick = function (event) {
+      event.stopPropagation();
+      const sort = head.dataset.sort;
+      setSort(card, component, sort, sortOf(component) === sort ? (sortDirOf(component) === "asc" ? "desc" : "asc") : naturalDir(sort));
+    };
+  });
+}
+function setSort(card, component, sort, dir) {
+  component.sort = sort;
+  if (dir === naturalDir(sort)) delete component.sort_dir;
+  else component.sort_dir = dir;
+  editView(card, component);
+}
+
+/** Widths, frozen columns and hidden columns are layout, so they save at once like moving a card. */
+function editLayout(component, change) {
+  const saved = savedComponent(component.id);
+  if (saved) {
+    change(saved);
+    sanitize(saved);
+  }
+  change(component);
+  sanitize(component);
+  syncEdits(component);
+  persist();
+}
+function reloadList(card, component) {
+  repaintFilterRow(card, component);
+  paintViewState(card, component);
+  loadPage(card, component, listOffsets[listKey(component.id)] || 0);
+}
+function applyFreeze(card, component) {
+  const list = card.querySelector(".list");
+  const head = card.querySelector(".lhead");
+  if (!list || !head) return;
+  const widths = head.style.gridTemplateColumns.split(" ").map(parseFloat);
+  const count = Math.min(widths.length, 1 + Math.min(component.frozen_columns || 0, LIST_FROZEN_MAX));
+  const lefts = [];
+  let left = 0;
+  for (let index = 0; index < count; index += 1) {
+    lefts.push(left);
+    left += widths[index] + 12;
+  }
+  [head].concat(Array.prototype.slice.call(card.querySelectorAll(".lrow"))).forEach(function (row) {
+    Array.prototype.forEach.call(row.children, function (cell, index) {
+      const frozen = index < count;
+      cell.classList.toggle("frz", frozen);
+      cell.classList.toggle("frz-end", frozen && index === count - 1);
+      cell.style.left = frozen ? lefts[index] + "px" : "";
+    });
+  });
+  const scroller = list.querySelector(".lscroll");
+  const mark = function () { list.classList.toggle("scrolled", scroller.scrollLeft > 0); };
+  scroller.onscroll = mark;
+  mark();
+}
+function bindColumnResize(card, component) {
+  card.querySelectorAll(".lhead [data-grip]").forEach(function (grip) {
+    const cell = grip.parentNode;
+    const id = cell.dataset.col;
+    grip.onclick = function (event) { event.stopPropagation(); };
+    grip.ondblclick = function (event) {
+      event.stopPropagation();
+      if (!(component.column_widths || {})[id]) return;
+      editLayout(component, function (item) {
+        if (!item.column_widths) return;
+        delete item.column_widths[id];
+      });
+      reloadList(card, component);
+    };
+    grip.onpointerdown = function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      const head = cell.parentNode;
+      const index = Array.prototype.indexOf.call(head.children, cell);
+      const widths = head.style.gridTemplateColumns.split(" ");
+      const startX = event.clientX;
+      const start = Math.round(cell.getBoundingClientRect().width);
+      let width = start;
+      grip.setPointerCapture(event.pointerId);
+      grip.classList.add("on");
+      card.classList.add("resizing");
+      grip.onpointermove = function (move) {
+        width = Math.round(Math.min(800, Math.max(60, start + move.clientX - startX)));
+        widths[index] = width + "px";
+        const template = widths.join(" ");
+        head.style.gridTemplateColumns = template;
+        card.querySelectorAll(".lrow").forEach(function (row) { row.style.gridTemplateColumns = template; });
+        applyFreeze(card, component);
+      };
+      grip.onpointerup = grip.onpointercancel = function () {
+        grip.onpointermove = null;
+        grip.onpointerup = null;
+        grip.onpointercancel = null;
+        grip.classList.remove("on");
+        card.classList.remove("resizing");
+        if (width === start) return;
+        editLayout(component, function (item) {
+          item.column_widths = Object.assign({}, item.column_widths || {});
+          item.column_widths[id] = width;
+        });
+      };
+    };
+  });
+}
+function bindHeaderMenus(card, component) {
+  card.querySelectorAll(".lhead [data-hmenu]").forEach(function (button) {
+    button.onclick = function (event) {
+      event.stopPropagation();
+      const cell = button.parentNode;
+      const open = card.querySelector(".hpop");
+      const same = open && open.dataset.col === cell.dataset.col;
+      closeFilterPopovers();
+      if (same) return;
+      const pop = document.createElement("div");
+      pop.className = "apop hpop";
+      pop.dataset.col = cell.dataset.col;
+      pop.onpointerdown = function (press) { press.stopPropagation(); };
+      pop.onclick = function (press) { press.stopPropagation(); };
+      card.appendChild(pop);
+      cell.classList.add("open");
+      paintHeaderMenu(pop, card, component, cell);
+      placePopover(pop, card, button);
+    };
+  });
+}
+function paintHeaderMenu(pop, card, component, cell) {
+  const id = cell.dataset.col;
+  const index = Number(cell.dataset.index);
+  const sorter = cell.querySelector("[data-sort]");
+  const sort = sorter ? sorter.dataset.sort : "";
+  const key = id.indexOf("attr:") === 0 ? id.slice(5) : "";
+  const frozen = component.frozen_columns || 0;
+  const groups = [];
+  if (sort) {
+    const active = sortOf(component) === sort ? sortDirOf(component) : "";
+    groups.push([
+      ["asc", ICON.up, "升序", active === "asc"],
+      ["desc", ICON.down, "降序", active === "desc"]
+    ]);
+  }
+  const tools = [];
+  if (key && card.querySelector('[data-afilter="' + key + '"]')) tools.push(["filter", ICON.filter, "筛选这一列"]);
+  if (index > 0 && index <= LIST_FROZEN_MAX) {
+    tools.push(index <= frozen ? ["unfreeze", ICON.pin, "取消冻结"] : ["freeze", ICON.pin, "冻结到这一列"]);
+  }
+  if ((component.column_widths || {})[id]) tools.push(["width", ICON.width, "恢复默认列宽"]);
+  if (tools.length) groups.push(tools);
+  if (index > 0) groups.push([["hide", ICON.hide, "隐藏这一列", false, "danger"]]);
+  pop.innerHTML = groups.map(function (items) {
+    return items.map(function (item) {
+      return '<button type="button" class="mi' + (item[3] ? " on" : "") + (item[4] ? " " + item[4] : "") + '" data-mi="' + item[0] + '">' + item[1] + "<span>" + esc(item[2]) + "</span></button>";
+    }).join("");
+  }).join("<hr>");
+  pop.querySelectorAll("[data-mi]").forEach(function (button) {
+    button.onclick = function () {
+      const action = button.dataset.mi;
+      closeFilterPopovers();
+      if (action === "asc" || action === "desc") return setSort(card, component, sort, action);
+      if (action === "filter") {
+        const chip = card.querySelector('[data-afilter="' + key + '"]');
+        if (chip) chip.click();
+        return;
+      }
+      editLayout(component, function (item) {
+        if (action === "freeze") item.frozen_columns = index;
+        if (action === "unfreeze") delete item.frozen_columns;
+        if (action === "width" && item.column_widths) delete item.column_widths[id];
+        if (action === "hide" && key) item.columns = (item.columns || []).filter(function (column) { return column !== key; });
+        if (action === "hide" && !key) item.base_columns = shownBase(item).filter(function (column) { return column !== id; });
+        if (action === "hide" && index <= (item.frozen_columns || 0)) item.frozen_columns -= 1;
+      });
+      reloadList(card, component);
+    };
+  });
+}
 
 function bindPager(card, component) {
+  bindSort(card, component);
+  bindHeaderMenus(card, component);
+  bindColumnResize(card, component);
+  applyFreeze(card, component);
   card.querySelectorAll("[data-page]").forEach(function (button) {
     button.onclick = function (event) {
       event.stopPropagation();
@@ -1084,7 +1826,9 @@ async function loadPage(card, component, offset) {
 }
 
 function bindChart(card, component) {
-  card.querySelectorAll("[data-key]").forEach(function (node) {
+  const body = card.querySelector(".body");
+  if (!body) return;
+  body.querySelectorAll("[data-key]").forEach(function (node) {
     node.onclick = function (event) {
       event.stopPropagation();
       if (node.dataset.target && node.dataset.id && window.regenic) {
@@ -1165,6 +1909,7 @@ function bindMove(card, cell) {
 function removeComponent(component) {
   const before = { components: current.components.slice(), layout: current.layout.map(function (cell) { return Object.assign({}, cell); }) };
   const board = current;
+  delete viewEdits[listKey(component.id)];
   current.components = current.components.filter(function (item) { return item.id !== component.id; });
   current.layout = current.layout.filter(function (cell) { return cell.component_id !== component.id; });
   persist();
@@ -1261,9 +2006,7 @@ function paintDrawer() {
     $("#d-lrange").checked = draftComponent.in_range === true;
     $("#d-lunreplied").checked = draftComponent.unreplied_only === true;
     paintFields();
-    document.querySelectorAll("#d-lsort button").forEach(function (button) {
-      button.classList.toggle("on", button.dataset.v === (draftComponent.sort || "last_activity"));
-    });
+    paintSort();
   }
   document.querySelectorAll("#d-mode button").forEach(function (button) {
     button.classList.toggle("on", button.dataset.v === (draftComponent.split ? "split" : "grain"));
@@ -1301,11 +2044,40 @@ function sanitize(component) {
     if (!component.unreplied_only) delete component.unreplied_only;
     if (!(component.item_statuses || []).length) delete component.item_statuses;
     if (!(component.run_statuses || []).length) delete component.run_statuses;
+    const shown = component.columns || [];
+    const filters = {};
+    Object.keys(component.attribute_filters || {}).forEach(function (key) {
+      if (shown.indexOf(key) >= 0) filters[key] = component.attribute_filters[key];
+    });
+    if (Object.keys(filters).length) component.attribute_filters = filters;
+    else delete component.attribute_filters;
+    if (/^attr:/.test(component.sort || "") && shown.indexOf(component.sort.slice(5)) < 0) {
+      component.sort = "last_activity";
+      delete component.sort_dir;
+    }
+    if (component.sort === "source" && component.source) {
+      component.sort = "last_activity";
+      delete component.sort_dir;
+    }
+    if (component.sort_dir && component.sort_dir === naturalDir(sortOf(component))) delete component.sort_dir;
+    const base = shownBase(component);
+    const widths = {};
+    Object.keys(component.column_widths || {}).forEach(function (id) {
+      const width = component.column_widths[id];
+      const shownColumn = id === "title" || base.indexOf(id) >= 0 || (id.indexOf("attr:") === 0 && shown.indexOf(id.slice(5)) >= 0);
+      if (shownColumn && Number.isInteger(width)) widths[id] = Math.min(800, Math.max(60, width));
+    });
+    if (Object.keys(widths).length) component.column_widths = widths;
+    else delete component.column_widths;
+    const frozen = Number(component.frozen_columns) || 0;
+    if (frozen > 0) component.frozen_columns = Math.min(LIST_FROZEN_MAX, Math.floor(frozen));
+    else delete component.frozen_columns;
     return;
   }
   if (component.measure === LIST_MEASURE) component.measure = "run_count";
   delete component.sort; delete component.source; delete component.columns; delete component.base_columns; delete component.page_size; delete component.in_range;
-  delete component.unreplied_only; delete component.item_statuses; delete component.run_statuses;
+  delete component.unreplied_only; delete component.item_statuses; delete component.run_statuses; delete component.attribute_filters; delete component.sort_dir;
+  delete component.column_widths; delete component.frozen_columns;
   if (component.presentation === "bar" || component.presentation === "line") {
     const allowed = scaleOf(component.measure);
     const seen = {};
@@ -1453,7 +2225,13 @@ $("#d-lsource").onchange = function (event) {
   if (event.target.value) draftComponent.source = event.target.value;
   else delete draftComponent.source;
   delete draftComponent.columns;
+  delete draftComponent.attribute_filters;
+  if (/^attr:/.test(draftComponent.sort || "") || (draftComponent.sort === "source" && draftComponent.source)) {
+    draftComponent.sort = "last_activity";
+    delete draftComponent.sort_dir;
+  }
   paintFields();
+  paintSort();
   schedulePreview();
 };
 let fieldTicket = 0;
@@ -1503,8 +2281,14 @@ async function paintFields() {
           if (key === input.dataset.attr) return input.checked;
           return (draftComponent.columns || []).indexOf(key) >= 0;
         });
+        if (!input.checked) writeAttributeFilter(draftComponent, input.dataset.attr, null);
+        if (!input.checked && draftComponent.sort === "attr:" + input.dataset.attr) {
+          draftComponent.sort = "last_activity";
+          delete draftComponent.sort_dir;
+        }
         if (next.length) draftComponent.columns = next;
         else delete draftComponent.columns;
+        paintSort();
         schedulePreview();
       };
     });
@@ -1515,8 +2299,49 @@ async function paintFields() {
   if (ticket !== fieldTicket || !draftComponent || listScope(draftComponent) !== source) return;
   render(orderFields(source, Array.isArray(result) ? result : []), false);
 }
-document.querySelectorAll("#d-lsort button").forEach(function (button) {
-  button.onclick = function () { draftComponent.sort = button.dataset.v; paintDrawer(); };
+function sortChoices(component) {
+  const source = listScope(component);
+  const base = [
+    ["last_activity", "最近活动"],
+    ["last_run", "最近运行"],
+    ["title", "会话名称"]
+  ];
+  if (!source) base.push(["source", "渠道"]);
+  base.push(["item_status", "编排状态"]);
+  LIST_BASE.forEach(function (column) {
+    if (NUMERIC_COLUMNS.indexOf(column[0]) >= 0) base.push([column[0], column[1]]);
+  });
+  (component.columns || []).forEach(function (key) {
+    if (source) base.push(["attr:" + key, fieldLabel(source, key)]);
+  });
+  return base;
+}
+function paintSort() {
+  const choices = sortChoices(draftComponent);
+  const sort = sortOf(draftComponent);
+  $("#d-lsort").innerHTML = choices.map(function (choice) {
+    return '<option value="' + esc(choice[0]) + '">' + esc(choice[1]) + "</option>";
+  }).join("");
+  $("#d-lsort").value = choices.some(function (choice) { return choice[0] === sort; }) ? sort : "last_activity";
+  const dir = sortDirOf(draftComponent);
+  document.querySelectorAll("#d-ldir button").forEach(function (button) {
+    button.classList.toggle("on", button.dataset.v === dir);
+  });
+}
+$("#d-lsort").onchange = function (event) {
+  draftComponent.sort = event.target.value;
+  delete draftComponent.sort_dir;
+  paintSort();
+  schedulePreview();
+};
+document.querySelectorAll("#d-ldir button").forEach(function (button) {
+  button.onclick = function () {
+    const sort = sortOf(draftComponent);
+    if (button.dataset.v === naturalDir(sort)) delete draftComponent.sort_dir;
+    else draftComponent.sort_dir = button.dataset.v;
+    paintSort();
+    schedulePreview();
+  };
 });
 function paintPills(selector, table, field) {
   const chosen = draftComponent[field] || [];
@@ -1556,6 +2381,7 @@ $("#d-apply").onclick = function () {
   else draftComponent.title = $("#d-title").value.trim() || labelOf(draftComponent.measure);
   sanitize(draftComponent);
   delete listOffsets[listKey(draftComponent.id)];
+  delete viewEdits[listKey(draftComponent.id)];
   if (creating) {
     const list = draftComponent.presentation === "list";
     const w = draftComponent.presentation === "number" ? 3 : list ? 12 : 6;
@@ -1679,6 +2505,13 @@ function bindFilter(selector, field) {
   };
   node.onchange = apply;
 }
+document.addEventListener("pointerdown", function (event) {
+  if (event.target.closest(".apop, .afilter, .hmenu")) return;
+  closeFilterPopovers();
+});
+document.addEventListener("keydown", function (event) {
+  if (event.key === "Escape" && document.querySelector(".apop")) closeFilterPopovers();
+});
 bindFilter("#channel", "channel");
 bindFilter("#recipe", "recipe_id");
 $("#new-board").onclick = async function () {
