@@ -1,7 +1,11 @@
 import { defineLocaleTables } from "@regenic/domain";
+import { statusCopy } from "./status";
 
 export const deliveryLocaleTables = defineLocaleTables({
   en: {
+    ...statusCopy("en"),
+    "collection.COLLECTING": "Collecting",
+    "collection.COLLECTED": "Collected",
     "catalog.title": "CRM delivery orders",
     "catalog.channelLabel": "CRM delivery",
     "catalog.description":
@@ -51,6 +55,9 @@ export const deliveryLocaleTables = defineLocaleTables({
       "Private delivery connector is loaded. The Regenic process must be able to reach CRM MongoDB.",
   },
   zh: {
+    ...statusCopy("zh"),
+    "collection.COLLECTING": "回款中",
+    "collection.COLLECTED": "已回款",
     "catalog.title": "CRM 交付订单",
     "catalog.channelLabel": "CRM 交付",
     "catalog.description":

@@ -375,11 +375,11 @@ export function projectFace(project: ProjectInfoDoc): Record<string, string> | u
   const face: Record<string, string> = {};
   const name = project.name?.trim();
   if (name) face.project_name = name;
-  const level = levelLabel(project.level);
+  const level = project.level?.trim();
   if (level) face.project_level = level;
   const response = responseLevelLabel(project.responseLevels);
   if (response) face.response_level = response;
-  face.project_status = projectStatusLabel(project.status || "IN_PROGRESS");
+  face.project_status = project.status?.trim() || "IN_PROGRESS";
   return face;
 }
 

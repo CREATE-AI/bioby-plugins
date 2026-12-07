@@ -1,5 +1,5 @@
 import type { IngestRecord } from "@regenic/domain";
-import { isEndedStatus, statusLabel } from "./status";
+import { isEndedStatus, statusCode, statusLabel } from "./status";
 import { customerScriptFromAsk, customerScriptFromScene } from "./sentences";
 import { stepRecord, type StepDraft } from "./records";
 import { latestMailText } from "./mail-text";
@@ -742,8 +742,9 @@ function upgradeContextCard(
   cursor: OrderCursor,
   records: IngestRecord[],
 ): void {
-  // 第 5 版只收过订单卡片，字段是后来加的。已经停在 5 的订单再写一次，交付状态这些才会进会话。
-  if ((cursor.face ?? 0) === 5) {
+  // 第 5 版只收过订单卡片，字段是后来加的。第 6 版的状态写的是中文名，第 7 版改成编码。
+  // 停在 5 或 6 的订单再写一次，已经结束、不再变化的订单也会换成编码。
+  if ((cursor.face ?? 0) === 5 || cursor.face === 6) {
     const rewrite = contextRewrite(order, project, cursor).map((step) => (
       step.attributes && Object.keys(step.attributes).length > 0 ? { ...step, force: true } : step
     ));
@@ -751,10 +752,10 @@ function upgradeContextCard(
       emit(order, conversationLabel(order, project), cursor, records, rewrite);
       cursor.projectFp = shortHash(JSON.stringify(contextFingerprint(order, project)));
     }
-    cursor.face = 6;
+    cursor.face = 7;
     return;
   }
-  if ((cursor.face ?? 0) >= 6) {
+  if ((cursor.face ?? 0) >= 7) {
     return;
   }
   const steps = collapseExtraContext(order, project, cursor);
@@ -937,7 +938,8 @@ function collectionDay(value: string | undefined): string {
 
 function orderFace(order: OrderDoc): Record<string, string> | undefined {
   const face: Record<string, string> = {};
-  if (order.status) face.delivery_status = statusLabel(order.status);
+  const status = statusCode(order.status);
+  if (status) face.delivery_status = status;
   const collection = collectionRollup(order.collections);
   if (collection) face.collection_status = collection;
   if (order.nickname?.trim()) face.creator_name = order.nickname.trim();
@@ -949,10 +951,9 @@ function orderFace(order: OrderDoc): Record<string, string> | undefined {
 
 function collectionRollup(rows: CollectionDoc[] | undefined): string | undefined {
   if (!rows?.length) return undefined;
-  if (rows.some((row) => row.status === "COLLECTING")) return "回款中";
-  if (rows.some((row) => row.status === "COLLECTED")) return "已回款";
-  const label = collectionStatusLabel(rows[rows.length - 1]?.status);
-  return label === "未记录" ? undefined : label;
+  if (rows.some((row) => row.status === "COLLECTING")) return "COLLECTING";
+  if (rows.some((row) => row.status === "COLLECTED")) return "COLLECTED";
+  return rows[rows.length - 1]?.status?.trim() || undefined;
 }
 
 function collectionStatusLabel(status: string | undefined): string {

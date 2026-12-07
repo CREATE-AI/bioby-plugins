@@ -69,13 +69,62 @@ const LABELS: Record<string, string> = {
   DELETED: "已删除",
 };
 
+const EN_LABELS: Record<string, string> = {
+  TO_FOLLOW_UP: "To follow up",
+  FOLLOWING: "Following up",
+  NEGOTIATING: "Negotiating",
+  BARGAINING: "Bargaining",
+  WAITING_DRAFT: "Waiting for draft",
+  WAITING_ADDRESS: "Waiting for address",
+  WAITING_SCRIPT: "Waiting for script",
+  WAITING_TRACKING_NUMBER: "Waiting for tracking number",
+  WAITING_LOGISTICS_DELIVERY: "Waiting for delivery",
+  SCRIPT_REVIEWING: "Script in review",
+  SCRIPT_REVISING: "Script being revised",
+  VIDEO_DRAFT_REVIEWING: "Video draft in review",
+  VIDEO_DRAFT_REVISING: "Video draft being revised",
+  LONG_TERM_NO_REPLY: "No reply for a long time",
+  PENDING_PUBLISH: "Ready to publish",
+  PUBLISHED: "Published",
+  ABNORMAL_HANDLING: "Exception handling",
+  SETTLED_COMPLETED: "Settled",
+  COMPLETED: "Completed",
+  CANCELLED: "Cancelled",
+  CUSTOMER_CANCELLED: "Cancelled by customer",
+  ABANDONED: "Abandoned",
+  PROJECT_DELAYED_OR_PAUSED: "Project delayed or paused",
+  CUSTOMER_HOLD: "Customer hold",
+  DELETED: "Deleted",
+};
+
 const OPEN = new Set<string>(OPEN_STATUSES);
+const CODE_BY_LABEL = new Map(Object.entries(LABELS).map(([code, label]) => [label, code]));
 
 export function statusLabel(status: string | undefined): string {
   if (!status) {
     return "（无状态）";
   }
   return LABELS[status] ?? status;
+}
+
+/** 写进会话属性的交付状态编码。旧数据里直接存了中文状态的，换回编码；认不出的原样保留。 */
+export function statusCode(status: string | undefined): string | undefined {
+  const raw = status?.trim();
+  if (!raw) return undefined;
+  return LABELS[raw] ? raw : CODE_BY_LABEL.get(raw) ?? raw;
+}
+
+/** 交付状态的全部编码，按状态表的顺序。 */
+export const DELIVERY_STATUS_CODES = Object.keys(LABELS);
+
+/** 选项名的文案键，`status.<编码>`。 */
+export function statusCopyKey(code: string): string {
+  return `status.${code}`;
+}
+
+export function statusCopy(locale: "en" | "zh"): Record<string, string> {
+  const labels = locale === "en" ? EN_LABELS : LABELS;
+  return Object.fromEntries(DELIVERY_STATUS_CODES.map((code) => [statusCopyKey(code), labels[code] ?? code]));
 }
 
 export function isOpenStatus(status: string | undefined): boolean {

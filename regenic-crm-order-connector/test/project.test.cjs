@@ -69,9 +69,14 @@ test("project driver only owns project conversations", () => {
   const installation = { id: "i", org_id: "o", connector_type: "crm-project-sync", status: "enabled", config: {} };
   assert.equal(crmProjectSyncDriver.matchesThread(installation, { source: "crm-project", target: "p1" }), true);
   assert.equal(crmProjectSyncDriver.matchesThread(installation, { source: "crm-delivery", target: "a" }), false);
+  const fields = crmProjectSyncDriver.subjectCatalog().conversation_fields;
   assert.deepEqual(
-    crmProjectSyncDriver.subjectCatalog().conversation_fields.map((field) => field.key),
-    ["project_name", "project_level", "response_level", "project_status"],
+    fields.map((field) => [field.key, field.type ?? "text"]),
+    [["project_name", "text"], ["project_level", "enum"], ["response_level", "text"], ["project_status", "enum"]],
+  );
+  assert.deepEqual(
+    fields.find((field) => field.key === "project_status").options.map((option) => option.value),
+    ["DRAFT", "IN_PROGRESS", "PAUSED", "ENDED"],
   );
 });
 
@@ -85,9 +90,9 @@ test("a new project writes info, status and its in-delivery orders, not project 
   assert.equal(recordSurface(byStep.get("context")).conversation_label, "项目-春季");
   assert.deepEqual(recordSurface(byStep.get("context")).conversation_attributes, {
     project_name: "春季",
-    project_level: "中",
+    project_level: "MEDIUM",
     response_level: "极高响应、高响应",
-    project_status: "进行中",
+    project_status: "IN_PROGRESS",
   });
   assert.match(context, /项目：春季/);
   assert.match(context, /项目 ID：p1/);
@@ -128,7 +133,7 @@ test("later polls add a status message and update order lines, not project logs"
   assert.equal("conversation_attributes" in recordSurface(find("context-")), false);
   const card = steps.find(([key]) => key === "context")?.[1];
   assert.equal(card.operation, "revise");
-  assert.equal(recordSurface(card).conversation_attributes.project_status, "暂停");
+  assert.equal(recordSurface(card).conversation_attributes.project_status, "PAUSED");
   assert.equal(recordText(find("status-")), "项目状态：进行中 → 暂停");
   assert.equal(next.records.some((record) => record.external_id.includes(":log-")), false);
   assert.equal(find("order-a").operation, "revise");
