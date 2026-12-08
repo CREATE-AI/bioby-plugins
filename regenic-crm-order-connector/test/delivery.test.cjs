@@ -99,9 +99,11 @@ test("brand ids keep one copy and paging can search", () => {
   assert.deepEqual(brandIdsOf({ brand_ids: " a, a, b " }), ["a", "b"]);
   assert.deepEqual(brandIdsOf({ brand_ids: ["*", "b1"] }), ["b1"]);
   assert.equal(brandQueryIds({ brand_ids: ["*"] }), undefined);
+  assert.equal(brandQueryIds({ all_brands: true, brand_ids: ["b1"] }), undefined);
   assert.deepEqual(brandQueryIds({ brand_ids: [] }), []);
   assert.deepEqual(projectIdsOf({ project_ids: ["*", "p1"] }), ["p1"]);
   assert.deepEqual(projectQueryIds({ project_ids: ["*"] }), []);
+  assert.deepEqual(projectQueryIds({ all_projects: true, project_ids: ["p1"] }), []);
   assert.equal(allBrandOrderClause(undefined), undefined);
   assert.deepEqual(allBrandOrderClause(["p1"]), { projectId: { $in: ["p1"] } });
   const allBrands = pageChoices([
@@ -488,10 +490,22 @@ test("install rejects a bad Mongo URI and keeps the secret field for the host to
     project_ids: ["*"],
     project_names: "全部项目",
   });
-  assert.deepEqual(every.brand_ids, ["*"]);
+  assert.equal(every.all_brands, true);
+  assert.deepEqual(every.brand_ids, []);
   assert.equal(every.brand_names, undefined);
-  assert.deepEqual(every.project_ids, ["*"]);
-  assert.deepEqual(every.project_names, ["全部项目"]);
+  assert.equal(every.all_projects, true);
+  assert.deepEqual(every.project_ids, []);
+  assert.equal(every.project_names, undefined);
+  const switched = installConfig({
+    all_brands: true,
+    brand_ids: ["b1"],
+    all_projects: true,
+    project_ids: ["p1"],
+  });
+  assert.equal(switched.all_brands, true);
+  assert.deepEqual(switched.brand_ids, []);
+  assert.equal(switched.all_projects, true);
+  assert.deepEqual(switched.project_ids, []);
   assert.deepEqual(projectIdsOf({ project_ids: "p1, p1, p2" }), ["p1", "p2"]);
   assert.deepEqual(narrowProjectIds(["p1", "p2", "p3"], undefined), {
     restricted: false,
@@ -540,15 +554,21 @@ test("install rejects a bad Mongo URI and keeps the secret field for the host to
     "group.scope",
     "group.scope",
     "group.scope",
+    "group.scope",
+    "group.scope",
     "group.advanced",
     "group.advanced",
   ]);
+  const brands = catalog.fields.find((field) => field.key === "brand_ids");
+  assert.deepEqual(brands.options_depends_on, ["mongo_uri", "mongo_db"]);
+  assert.deepEqual(brands.visible_when, { field: "all_brands", value: "false" });
   const projects = catalog.fields.find((field) => field.key === "project_ids");
   assert.equal(projects.widget, "multi_select");
-  assert.deepEqual(projects.options_depends_on, ["mongo_uri", "mongo_db", "brand_ids", "project_ids"]);
+  assert.deepEqual(projects.options_depends_on, ["mongo_uri", "mongo_db", "all_brands", "brand_ids"]);
+  assert.deepEqual(projects.visible_when, { field: "all_projects", value: "false" });
   assert.equal(projects.required, false);
   const orders = catalog.fields.find((field) => field.key === "order_ids");
-  assert.deepEqual(orders.options_depends_on, ["mongo_uri", "mongo_db", "brand_ids", "project_ids"]);
+  assert.deepEqual(orders.options_depends_on, ["mongo_uri", "mongo_db", "all_brands", "brand_ids", "all_projects", "project_ids"]);
   assert.equal(catalog.fields.find((field) => field.key === "mongo_uri").widget, "text");
   assert.equal(catalog.fields.find((field) => field.key === "mongo_uri").secret, undefined);
   assert.equal(catalog.fields.every((field) => field.type), true);

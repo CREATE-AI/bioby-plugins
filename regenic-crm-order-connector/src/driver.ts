@@ -35,7 +35,7 @@ import {
   subjectCatalog as deliverySubjectCatalog,
   threadId,
 } from "./locators";
-import { ALL_SCOPE, allBrandChoice, brandIdsOf, brandQueryIds, pageChoices, projectIdsOf, projectQueryIds, selectsAll, uniqueStrings } from "./brands";
+import { ALL_SCOPE, allBrandChoice, brandIdsOf, brandQueryIds, pageChoices, projectIdsOf, projectQueryIds, selectsAll, uniqueStrings, wantsEveryBrand, wantsEveryProject } from "./brands";
 import { listBrandChoices, listBrandChoicesByIds, listChooserHeads, listOrderHeadsByIds, listProjectChoices, listProjectChoicesByIds, mongoStore } from "./mongo-store";
 import { bindPushWebhook, clearPushArmed, forgetPushHost, kickPush, markPushArmed, pushArmed, readPushProgress, rememberPushHost, startDeliveryPush, stopPush } from "./push";
 import type { DeliveryStore, OpenOrderHead } from "./model";
@@ -239,6 +239,16 @@ export const crmDeliverySyncDriver: ChannelDriver = {
           placeholder: "field.mongoDb.placeholder",
         },
         {
+          key: "all_brands",
+          type: "boolean" as const,
+          widget: "switch" as const,
+          label: "field.allBrands",
+          description: "field.allBrands.description",
+          group: "group.scope",
+          required: false,
+          default: false,
+        },
+        {
           key: "brand_ids",
           type: "string_array" as const,
           widget: "multi_select" as const,
@@ -248,9 +258,20 @@ export const crmDeliverySyncDriver: ChannelDriver = {
           required: false,
           multiple: true,
           dynamic_options: true,
-          options_depends_on: ["mongo_uri", "mongo_db", "brand_ids"],
+          options_depends_on: ["mongo_uri", "mongo_db"],
           option_labels_key: "brand_names",
           placeholder: "field.brands.placeholder",
+          visible_when: { field: "all_brands", value: "false" },
+        },
+        {
+          key: "all_projects",
+          type: "boolean" as const,
+          widget: "switch" as const,
+          label: "field.allProjects",
+          description: "field.allProjects.description",
+          group: "group.scope",
+          required: false,
+          default: false,
         },
         {
           key: "project_ids",
@@ -262,9 +283,10 @@ export const crmDeliverySyncDriver: ChannelDriver = {
           required: false,
           multiple: true,
           dynamic_options: true,
-          options_depends_on: ["mongo_uri", "mongo_db", "brand_ids", "project_ids"],
+          options_depends_on: ["mongo_uri", "mongo_db", "all_brands", "brand_ids"],
           option_labels_key: "project_names",
           placeholder: "field.projects.placeholder",
+          visible_when: { field: "all_projects", value: "false" },
         },
         {
           key: "selection",
@@ -292,7 +314,7 @@ export const crmDeliverySyncDriver: ChannelDriver = {
           required: true,
           multiple: true,
           dynamic_options: true,
-          options_depends_on: ["mongo_uri", "mongo_db", "brand_ids", "project_ids"],
+          options_depends_on: ["mongo_uri", "mongo_db", "all_brands", "brand_ids", "all_projects", "project_ids"],
           placeholder: "field.orderIds.placeholder",
           option_labels_key: "order_names",
           visible_when: { field: "selection", value: "pick" },
@@ -357,32 +379,32 @@ export const crmDeliverySyncDriver: ChannelDriver = {
     try {
       if (field === "brand_ids") {
         const selected = await savedChoiceIds(env, values, "brand_ids", CONNECTOR_TYPE);
-        if (selectsAll(selected)) {
-          return { options: [allChoice("brands")] };
-        }
-        const listed = [allChoice("brands"), ...await cachedBrandOptions(saved)];
+        const listed = [
+          ...(selectsAll(selected) ? [allChoice("brands")] : []),
+          ...await cachedBrandOptions(saved),
+        ];
         return pageChoices(
           await withMissingBrands(saved, listed, selected),
           query, cursor, limit, selected,
         );
       }
       if (field === "project_ids") {
-        const brands = brandQueryIds({ brand_ids: values?.brand_ids });
+        const brands = brandQueryIds(scopeOf(values));
         const selected = await savedChoiceIds(env, values, "project_ids", CONNECTOR_TYPE);
-        if (selectsAll(selected)) {
-          return { options: [allChoice("projects")] };
-        }
         const listed = brands && brands.length === 0
           ? []
-          : [allChoice("projects"), ...await cachedProjectOptions(saved, brands)];
+          : [
+            ...(selectsAll(selected) ? [allChoice("projects")] : []),
+            ...await cachedProjectOptions(saved, brands),
+          ];
         return pageChoices(
           await withMissingProjects(saved, listed, selected),
           query, cursor, limit, selected,
         );
       }
       if (field === "order_ids") {
-        const brands = brandQueryIds({ brand_ids: values?.brand_ids });
-        const projects = projectQueryIds({ project_ids: values?.project_ids });
+        const brands = brandQueryIds(scopeOf(values));
+        const projects = projectQueryIds(scopeOf(values));
         const selected = await savedChoiceIds(env, values, "order_ids", CONNECTOR_TYPE);
         const listed = await cachedOrderOptions(saved, brands, projects);
         return pageChoices(
@@ -425,17 +447,19 @@ export function installConfig(config: Record<string, unknown>): Record<string, J
   }
   const db = stringOf(config.mongo_db) || (uri ? databaseFromUri(uri) : "");
   const selection = selectionOf(config);
-  const everyBrand = selectsAll(config.brand_ids);
-  const everyProject = selectsAll(config.project_ids);
-  const brandIds = everyBrand ? [ALL_SCOPE] : brandIdsOf(config);
-  const projectIds = everyProject ? [ALL_SCOPE] : projectIdsOf(config);
+  const everyBrand = wantsEveryBrand(config);
+  const everyProject = wantsEveryProject(config);
+  const brandIds = everyBrand ? [] : brandIdsOf(config);
+  const projectIds = everyProject ? [] : projectIdsOf(config);
   const stored: Record<string, JsonValue> = {
     ...(uri ? { mongo_uri: uri } : {}),
     ...(db ? { mongo_db: db } : {}),
     refresh_interval_ms: boundedInt(config.refresh_interval_ms, DEFAULT_REFRESH_MS, 5_000, 3_600_000),
     sync_concurrency: boundedInt(config.sync_concurrency, DEFAULT_CONCURRENCY, 1, MAX_CONCURRENCY),
     selection,
+    ...(everyBrand ? { all_brands: true } : {}),
     brand_ids: brandIds,
+    ...(everyProject ? { all_projects: true } : {}),
     project_ids: projectIds,
   };
   const brandNames = csvList(config.brand_names);
@@ -736,6 +760,15 @@ async function readSavedInstallation(
   } catch {
     return undefined;
   }
+}
+
+function scopeOf(values: Record<string, unknown> | undefined): Record<string, unknown> {
+  return {
+    all_brands: values?.all_brands,
+    all_projects: values?.all_projects,
+    brand_ids: values?.brand_ids,
+    project_ids: values?.project_ids,
+  };
 }
 
 function allChoice(kind: "brands" | "projects"): {

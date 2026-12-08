@@ -28,11 +28,22 @@ export function selectsAll(value: unknown): boolean {
   return uniqueStrings(value).includes(ALL_SCOPE);
 }
 
+/** 开关打开，或名单里还有以前存下的「全部」。 */
+export function wantsEveryBrand(config: Record<string, unknown>): boolean {
+  return config.all_brands === true || selectsAll(config.brand_ids);
+}
+
+/** 开关打开，或名单里还有以前存下的「全部」。 */
+export function wantsEveryProject(config: Record<string, unknown>): boolean {
+  return config.all_projects === true || selectsAll(config.project_ids);
+}
+
 /**
  * 查订单用的品牌范围。undefined 是全部品牌，空数组是还没选。
+ * 开关优先于还留在表单里的具体品牌。
  */
 export function brandQueryIds(config: Record<string, unknown>): string[] | undefined {
-  if (selectsAll(config.brand_ids)) {
+  if (wantsEveryBrand(config)) {
     return undefined;
   }
   return brandIdsOf(config);
@@ -40,7 +51,7 @@ export function brandQueryIds(config: Record<string, unknown>): string[] | undef
 
 /** 查订单用的项目范围。选了「全部」或没选，都是不按项目收窄。 */
 export function projectQueryIds(config: Record<string, unknown>): string[] {
-  if (selectsAll(config.project_ids)) {
+  if (wantsEveryProject(config)) {
     return [];
   }
   return projectIdsOf(config);
