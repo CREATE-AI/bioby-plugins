@@ -34,8 +34,8 @@ const { mailBelongs } = require("../dist/model");
 const { decodeDocument, decodeStoredText } = require("../dist/stored-text");
 const { compactTime } = require("../dist/time");
 const { SOURCE, mongoPoolSize } = require("../dist/locators");
-const { brandIdsOf, narrowProjectIds, pageChoices, projectIdsOf } = require("../dist/brands");
-const { orderScopeClause } = require("../dist/mongo-store");
+const { brandIdsOf, brandQueryIds, narrowProjectIds, pageChoices, projectIdsOf, projectQueryIds } = require("../dist/brands");
+const { allBrandOrderClause, orderScopeClause } = require("../dist/mongo-store");
 const { clearPushArmed, forgetPushHost, isPushRunning, markPushArmed, pushArmed, pushBatchAdvances, pushRequestAccepted, pushToken, readPushProgress, rememberPushHost, rememberPushedIds, resetPushState, runPushQueues, setPushStateDir, splitPushLanes, startDeliveryPush, stopPush, submitPushBatch } = require("../dist/push");
 const { rememberInstallation } = require("../dist/installation-snapshot");
 const { resumeArmedPush } = require("../dist/push-resume");
@@ -97,6 +97,18 @@ test("a typed database address is used before a saved one", () => {
 
 test("brand ids keep one copy and paging can search", () => {
   assert.deepEqual(brandIdsOf({ brand_ids: " a, a, b " }), ["a", "b"]);
+  assert.deepEqual(brandIdsOf({ brand_ids: ["*", "b1"] }), ["b1"]);
+  assert.equal(brandQueryIds({ brand_ids: ["*"] }), undefined);
+  assert.deepEqual(brandQueryIds({ brand_ids: [] }), []);
+  assert.deepEqual(projectIdsOf({ project_ids: ["*", "p1"] }), ["p1"]);
+  assert.deepEqual(projectQueryIds({ project_ids: ["*"] }), []);
+  assert.equal(allBrandOrderClause(undefined), undefined);
+  assert.deepEqual(allBrandOrderClause(["p1"]), { projectId: { $in: ["p1"] } });
+  const allBrands = pageChoices([
+    { value: "*", label: { key: "option.brands.all" }, title: "全部品牌 all brands" },
+    { value: "b1", label: { literal: "甲" } },
+  ], "全部", undefined, 50);
+  assert.deepEqual(allBrands.options.map((option) => option.value), ["*"]);
   const page = pageChoices([
     { value: "1", label: { literal: "阿尔法" } },
     { value: "2", label: { literal: "贝塔" } },
@@ -469,6 +481,17 @@ test("install rejects a bad Mongo URI and keeps the secret field for the host to
   });
   assert.deepEqual(scoped.project_ids, ["p1", "p2"]);
   assert.deepEqual(scoped.project_names, ["春季", "夏季"]);
+  const every = installConfig({
+    mongo_uri: "mongodb://localhost:27017/crm",
+    brand_ids: ["*", "b1"],
+    brand_names: "全部品牌,甲",
+    project_ids: ["*"],
+    project_names: "全部项目",
+  });
+  assert.deepEqual(every.brand_ids, ["*"]);
+  assert.equal(every.brand_names, undefined);
+  assert.deepEqual(every.project_ids, ["*"]);
+  assert.deepEqual(every.project_names, ["全部项目"]);
   assert.deepEqual(projectIdsOf({ project_ids: "p1, p1, p2" }), ["p1", "p2"]);
   assert.deepEqual(narrowProjectIds(["p1", "p2", "p3"], undefined), {
     restricted: false,
@@ -522,7 +545,7 @@ test("install rejects a bad Mongo URI and keeps the secret field for the host to
   ]);
   const projects = catalog.fields.find((field) => field.key === "project_ids");
   assert.equal(projects.widget, "multi_select");
-  assert.deepEqual(projects.options_depends_on, ["mongo_uri", "mongo_db", "brand_ids"]);
+  assert.deepEqual(projects.options_depends_on, ["mongo_uri", "mongo_db", "brand_ids", "project_ids"]);
   assert.equal(projects.required, false);
   const orders = catalog.fields.find((field) => field.key === "order_ids");
   assert.deepEqual(orders.options_depends_on, ["mongo_uri", "mongo_db", "brand_ids", "project_ids"]);

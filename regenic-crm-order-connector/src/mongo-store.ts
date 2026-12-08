@@ -8,7 +8,7 @@ import {
   type FindCursor,
   type FindOptions,
 } from "mongodb";
-import { narrowProjectIds } from "./brands";
+import { narrowProjectIds, uniqueStrings } from "./brands";
 import { POOL_IDLE_MS, mongoPoolSize } from "./locators";
 import { decodeDocument } from "./stored-text";
 import { bareMessageId, campaignIdsOf } from "./model";
@@ -596,9 +596,22 @@ function openFilter(
     ...extra,
   };
   if (!brand) {
-    return loose(base);
+    const picked = allBrandOrderClause(selectedProjectIds);
+    if (!picked) {
+      return loose(base);
+    }
+    return { $and: [loose(base), loose(picked)] };
   }
   return { $and: [loose(base), loose(orderScopeClause(brand.brandIds, brand.projectIds, selectedProjectIds))] };
+}
+
+/** 全部品牌时不再按品牌收。选了项目就只留这些项目。 */
+export function allBrandOrderClause(projectIds: string[] | undefined): Record<string, unknown> | undefined {
+  const picked = uniqueStrings(projectIds);
+  if (picked.length === 0) {
+    return undefined;
+  }
+  return { projectId: { $in: picked } };
 }
 
 /** 没选项目时按品牌收。选了项目就只按这些项目的编号收，不再把品牌下其他项目并进来。 */
@@ -663,15 +676,20 @@ export async function listProjectChoices(
   uri: string,
   dbName: string,
   brandIds: readonly string[],
+  everyBrand = false,
 ): Promise<Array<{ value: string; label: { literal: string }; title?: string }>> {
   const unique = [...new Set(brandIds.map((id) => id.trim()).filter(Boolean))];
-  if (unique.length === 0) {
+  if (!everyBrand && unique.length === 0) {
     return [];
+  }
+  const filter: Record<string, unknown> = { isDeleted: false };
+  if (!everyBrand) {
+    filter.brandId = { $in: unique };
   }
   const database = await openConfiguredDb(uri, dbName);
   const rows = await database
     .collection("projects")
-    .find(loose({ isDeleted: false, brandId: { $in: unique } }))
+    .find(loose(filter))
     .project({ name: 1 })
     .sort({ name: 1, _id: 1 })
     .limit(2_000)

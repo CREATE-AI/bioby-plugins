@@ -53,8 +53,26 @@ export function stepRecord(input: {
     type: "message",
     thread_id: input.orderId,
     text: input.step.tombstone ? "" : input.step.text,
-    ...(attributes ? { conversation_attributes: attributes } : {}),
   });
+  if (attributes && record.content) {
+    record.content = record.content.map((part) => {
+      if (part.role !== "metadata" || !part.text) {
+        return part;
+      }
+      try {
+        const surface = JSON.parse(part.text) as Record<string, unknown>;
+        if (surface.channel !== source) {
+          return part;
+        }
+        return {
+          ...part,
+          text: JSON.stringify({ ...surface, conversation_attributes: attributes }),
+        };
+      } catch {
+        return part;
+      }
+    });
+  }
   if (input.step.meta && record.content) {
     record.content = [
       ...record.content,

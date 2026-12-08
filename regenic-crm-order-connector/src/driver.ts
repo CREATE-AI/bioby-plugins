@@ -35,7 +35,7 @@ import {
   subjectCatalog as deliverySubjectCatalog,
   threadId,
 } from "./locators";
-import { brandIdsOf, pageChoices, projectIdsOf, uniqueStrings } from "./brands";
+import { ALL_SCOPE, brandIdsOf, brandQueryIds, pageChoices, projectIdsOf, projectQueryIds, selectsAll, uniqueStrings } from "./brands";
 import { listBrandChoices, listBrandChoicesByIds, listChooserHeads, listOrderHeadsByIds, listProjectChoices, listProjectChoicesByIds, mongoStore } from "./mongo-store";
 import { bindPushWebhook, clearPushArmed, forgetPushHost, kickPush, markPushArmed, pushArmed, readPushProgress, rememberPushHost, startDeliveryPush, stopPush } from "./push";
 import type { DeliveryStore, OpenOrderHead } from "./model";
@@ -115,9 +115,9 @@ export const crmDeliverySyncDriver: ChannelDriver = {
         try {
           const store = await openStore(installation, host);
           const mode = selectionOf(installation.config);
-          const brands = brandIdsOf(installation.config);
-          const projects = projectIdsOf(installation.config);
-          const key = `${mode}:${brands.join(",")}:${projects.join(",")}:${mode === "pick"
+          const brands = brandQueryIds(installation.config);
+          const projects = projectQueryIds(installation.config);
+          const key = `${mode}:${brands ? brands.join(",") : ALL_SCOPE}:${projects.join(",")}:${mode === "pick"
             ? orderIdsOf(installation.config).join(",")
             : mode === "recent"
               ? String(recentOf(installation.config))
@@ -248,7 +248,7 @@ export const crmDeliverySyncDriver: ChannelDriver = {
           required: false,
           multiple: true,
           dynamic_options: true,
-          options_depends_on: ["mongo_uri", "mongo_db"],
+          options_depends_on: ["mongo_uri", "mongo_db", "brand_ids"],
           option_labels_key: "brand_names",
           placeholder: "field.brands.placeholder",
         },
@@ -262,7 +262,7 @@ export const crmDeliverySyncDriver: ChannelDriver = {
           required: false,
           multiple: true,
           dynamic_options: true,
-          options_depends_on: ["mongo_uri", "mongo_db", "brand_ids"],
+          options_depends_on: ["mongo_uri", "mongo_db", "brand_ids", "project_ids"],
           option_labels_key: "project_names",
           placeholder: "field.projects.placeholder",
         },
@@ -357,24 +357,32 @@ export const crmDeliverySyncDriver: ChannelDriver = {
     try {
       if (field === "brand_ids") {
         const selected = await savedChoiceIds(env, values, "brand_ids", CONNECTOR_TYPE);
-        const listed = await cachedBrandOptions(saved);
+        if (selectsAll(selected)) {
+          return { options: [allChoice("brands")] };
+        }
+        const listed = [allChoice("brands"), ...await cachedBrandOptions(saved)];
         return pageChoices(
           await withMissingBrands(saved, listed, selected),
           query, cursor, limit, selected,
         );
       }
       if (field === "project_ids") {
-        const brands = brandIdsOf({ brand_ids: values?.brand_ids });
+        const brands = brandQueryIds({ brand_ids: values?.brand_ids });
         const selected = await savedChoiceIds(env, values, "project_ids", CONNECTOR_TYPE);
-        const listed = await cachedProjectOptions(saved, brands);
+        if (selectsAll(selected)) {
+          return { options: [allChoice("projects")] };
+        }
+        const listed = brands && brands.length === 0
+          ? []
+          : [allChoice("projects"), ...await cachedProjectOptions(saved, brands)];
         return pageChoices(
           await withMissingProjects(saved, listed, selected),
           query, cursor, limit, selected,
         );
       }
       if (field === "order_ids") {
-        const brands = brandIdsOf({ brand_ids: values?.brand_ids });
-        const projects = projectIdsOf({ project_ids: values?.project_ids });
+        const brands = brandQueryIds({ brand_ids: values?.brand_ids });
+        const projects = projectQueryIds({ project_ids: values?.project_ids });
         const selected = await savedChoiceIds(env, values, "order_ids", CONNECTOR_TYPE);
         const listed = await cachedOrderOptions(saved, brands, projects);
         return pageChoices(
@@ -417,8 +425,10 @@ export function installConfig(config: Record<string, unknown>): Record<string, J
   }
   const db = stringOf(config.mongo_db) || (uri ? databaseFromUri(uri) : "");
   const selection = selectionOf(config);
-  const brandIds = brandIdsOf(config);
-  const projectIds = projectIdsOf(config);
+  const everyBrand = selectsAll(config.brand_ids);
+  const everyProject = selectsAll(config.project_ids);
+  const brandIds = everyBrand ? [ALL_SCOPE] : brandIdsOf(config);
+  const projectIds = everyProject ? [ALL_SCOPE] : projectIdsOf(config);
   const stored: Record<string, JsonValue> = {
     ...(uri ? { mongo_uri: uri } : {}),
     ...(db ? { mongo_db: db } : {}),
@@ -457,11 +467,11 @@ async function listScopedOrderHeads(
   store: DeliveryStore,
   config: Record<string, unknown>,
 ): Promise<OpenOrderHead[]> {
-  const brands = brandIdsOf(config);
-  if (brands.length === 0) {
+  const brands = brandQueryIds(config);
+  if (brands && brands.length === 0) {
     return [];
   }
-  const projects = projectIdsOf(config);
+  const projects = projectQueryIds(config);
   const mode = selectionOf(config);
   if (mode === "pick") {
     return store.listHeadsByIds(orderIdsOf(config), brands, projects);
@@ -508,7 +518,8 @@ function deliveryPushInput(
     pageSize: ORDER_PAGE_SIZE,
     keepExternalSubmit: selectionOf(installation.config) === "after_external",
     listHeads: async () => {
-      if (brandIdsOf(installation.config).length === 0) {
+      const brands = brandQueryIds(installation.config);
+      if (brands && brands.length === 0) {
         return [];
       }
       return listScopedOrderHeads(await open(), installation.config);
@@ -727,6 +738,18 @@ async function readSavedInstallation(
   }
 }
 
+function allChoice(kind: "brands" | "projects"): {
+  value: string;
+  label: { key: string };
+  title: string;
+  kind: "all";
+} {
+  if (kind === "brands") {
+    return { value: ALL_SCOPE, label: { key: "option.brands.all" }, title: "全部品牌 all brands", kind: "all" };
+  }
+  return { value: ALL_SCOPE, label: { key: "option.projects.all" }, title: "全部项目 all projects", kind: "all" };
+}
+
 async function cachedBrandOptions(saved: { uri: string; db: string }): Promise<Array<{
   value: string;
   label: { literal: string };
@@ -744,37 +767,44 @@ async function cachedBrandOptions(saved: { uri: string; db: string }): Promise<A
 
 async function cachedProjectOptions(
   saved: { uri: string; db: string },
-  brandIds: string[],
+  brandIds: string[] | undefined,
 ): Promise<Array<{ value: string; label: { literal: string }; title?: string }>> {
-  const key = createHash("sha256").update(`project\u0000${saved.db}\u0000${saved.uri}\u0000${brandIds.join(",")}`).digest("hex");
+  if (brandIds && brandIds.length === 0) {
+    return [];
+  }
+  const scope = brandIds ? brandIds.join(",") : ALL_SCOPE;
+  const key = createHash("sha256").update(`project\u0000${saved.db}\u0000${saved.uri}\u0000${scope}`).digest("hex");
   const now = Date.now();
   if (projectOptionCache && projectOptionCache.key === key && now - projectOptionCache.at < ORDER_OPTION_CACHE_MS) {
     return projectOptionCache.options;
   }
-  const options = brandIds.length === 0 ? [] : await listProjectChoices(saved.uri, saved.db, brandIds);
+  const options = brandIds
+    ? await listProjectChoices(saved.uri, saved.db, brandIds)
+    : await listProjectChoices(saved.uri, saved.db, [], true);
   projectOptionCache = { key, at: now, options };
   return options;
 }
 
 async function cachedOrderOptions(
   saved: { uri: string; db: string },
-  brandIds: string[],
+  brandIds: string[] | undefined,
   projectIds: string[],
 ): Promise<Array<{
   value: string;
   label: { literal: string };
   title: string;
 }>> {
+  if (brandIds && brandIds.length === 0) {
+    return [];
+  }
   const key = createHash("sha256")
-    .update(`${saved.db}\u0000${saved.uri}\u0000${brandIds.join(",")}\u0000${projectIds.join(",")}`)
+    .update(`${saved.db}\u0000${saved.uri}\u0000${brandIds ? brandIds.join(",") : ALL_SCOPE}\u0000${projectIds.join(",")}`)
     .digest("hex");
   const now = Date.now();
   if (orderOptionCache && orderOptionCache.key === key && now - orderOptionCache.at < ORDER_OPTION_CACHE_MS) {
     return orderOptionCache.options;
   }
-  const heads = brandIds.length === 0
-    ? []
-    : await listChooserHeads(mongoStore(saved.uri, saved.db), brandIds, projectIds);
+  const heads = await listChooserHeads(mongoStore(saved.uri, saved.db), brandIds, projectIds);
   const options = heads.map((row) => ({
     value: row.id,
     label: { literal: chooserLabel(row) },
@@ -863,7 +893,7 @@ export async function withMissingProjects<T extends { value: string }>(
   selected: readonly string[],
 ): Promise<T[]> {
   const have = new Set(listed.map((option) => option.value));
-  const missing = selected.filter((id) => !have.has(id));
+  const missing = selected.filter((id) => id !== ALL_SCOPE && !have.has(id));
   if (missing.length === 0) {
     return listed;
   }
@@ -877,7 +907,7 @@ export async function withMissingBrands<T extends { value: string }>(
   selected: readonly string[],
 ): Promise<T[]> {
   const have = new Set(listed.map((option) => option.value));
-  const missing = selected.filter((id) => !have.has(id));
+  const missing = selected.filter((id) => id !== ALL_SCOPE && !have.has(id));
   if (missing.length === 0) {
     return listed;
   }

@@ -1,11 +1,43 @@
-/** 安装表单里选中的品牌 id。可以一个，也可以多个。空着表示还没选。 */
+import type { CopyRef } from "@regenic/domain";
+
+/** 表单里「全部品牌」「全部项目」用的编号。不是数据库里的 id。 */
+export const ALL_SCOPE = "*";
+
+/** 安装表单里选中的品牌 id。可以一个，也可以多个。空着表示还没选。「全部」不放在这份名单里。 */
 export function brandIdsOf(config: Record<string, unknown>): string[] {
-  return uniqueStrings(config.brand_ids);
+  return concreteIds(config.brand_ids);
 }
 
-/** 安装表单里选中的项目 id。空着表示不按项目收，品牌下的项目都要。 */
+/** 安装表单里选中的项目 id。空着表示不按项目收，品牌下的项目都要。「全部」不放在这份名单里。 */
 export function projectIdsOf(config: Record<string, unknown>): string[] {
-  return uniqueStrings(config.project_ids);
+  return concreteIds(config.project_ids);
+}
+
+/** 选了「全部」。具体编号不再参与收窄。 */
+export function selectsAll(value: unknown): boolean {
+  return uniqueStrings(value).includes(ALL_SCOPE);
+}
+
+/**
+ * 查订单用的品牌范围。undefined 是全部品牌，空数组是还没选。
+ */
+export function brandQueryIds(config: Record<string, unknown>): string[] | undefined {
+  if (selectsAll(config.brand_ids)) {
+    return undefined;
+  }
+  return brandIdsOf(config);
+}
+
+/** 查订单用的项目范围。选了「全部」或没选，都是不按项目收窄。 */
+export function projectQueryIds(config: Record<string, unknown>): string[] {
+  if (selectsAll(config.project_ids)) {
+    return [];
+  }
+  return projectIdsOf(config);
+}
+
+function concreteIds(value: unknown): string[] {
+  return uniqueStrings(value).filter((id) => id !== ALL_SCOPE);
 }
 
 /**
@@ -43,7 +75,7 @@ export function uniqueStrings(value: unknown): string[] {
   return out;
 }
 
-export function pageChoices<T extends { value: string; label: { literal: string } }>(
+export function pageChoices<T extends { value: string; label: CopyRef; title?: string; kind?: string }>(
   options: T[],
   query: string | undefined,
   cursor: string | undefined,
@@ -53,8 +85,7 @@ export function pageChoices<T extends { value: string; label: { literal: string 
   const size = limit && limit > 0 ? limit : 50;
   const needle = query?.trim().toLowerCase() ?? "";
   const filtered = needle
-    ? options.filter((option) =>
-      option.label.literal.toLowerCase().includes(needle) || option.value.toLowerCase().includes(needle))
+    ? options.filter((option) => option.kind === "all" || choiceText(option).toLowerCase().includes(needle))
     : options;
   const ordered = needle ? filtered : echoSelected(filtered, selected);
   const offset = cursor && /^(0|[1-9]\d*)$/.test(cursor) ? Number(cursor) : 0;
@@ -64,6 +95,15 @@ export function pageChoices<T extends { value: string; label: { literal: string 
     options: slice,
     ...(next < ordered.length ? { next_cursor: String(next) } : {}),
   };
+}
+
+function choiceText(option: { value: string; label: CopyRef; title?: string }): string {
+  const label = typeof option.label === "string"
+    ? option.label
+    : "literal" in option.label
+      ? option.label.literal
+      : "";
+  return `${label}\n${option.title ?? ""}\n${option.value}`;
 }
 
 /** 已保存的编号放到最前，名称仍用数据库里的那条。搜索时不打乱结果。 */

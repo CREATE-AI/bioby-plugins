@@ -64,7 +64,7 @@ export function subjectCatalog(): SubjectCatalog {
       { key: "creator_url", label: "attribute.creatorUrl" },
       { key: "selected_on", label: "attribute.selectedOn", type: "date" },
     ],
-  };
+  } as SubjectCatalog;
 }
 
 /** 项目会话用自己的来源。和订单共用来源时，内核分不清一条会话归哪个连接器。 */
@@ -116,5 +116,5 @@ export function projectSubjectCatalog(): SubjectCatalog {
         options: PROJECT_STATUS_CODES.map((code) => ({ value: code, label: `projectStatus.${code}` })),
       },
     ],
-  };
+  } as SubjectCatalog;
 }
