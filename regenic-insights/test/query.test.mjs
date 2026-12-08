@@ -16,7 +16,15 @@ test("failure rate excludes running runs and daily bars stay dense", () => {
     store.apply(run("r1", "failed", "2026-12-01T00:00:00.000Z", "1"));
     store.apply(run("r2", "running", "2026-12-01T01:00:00.000Z", "2"));
     store.apply(run("r3", "completed", "2026-12-02T02:00:00.000Z", "3"));
-    const board = automationDraft();
+    const draft = automationDraft();
+    const board = {
+      ...draft,
+      components: [
+        ...draft.components,
+        { id: "daily_failed", title: "每日已失败", dataset: "work_runs", measure: "failed_count", presentation: "bar", grain: "day" },
+      ],
+      layout: [...draft.layout, { component_id: "daily_failed", x: 0, y: 11, w: 6, h: 4 }],
+    };
     const result = queryBoard(store.database, board, now);
     const rate = component(result, "rate");
     const daily = component(result, "daily_runs");
@@ -87,7 +95,7 @@ test("rejects a pie of failure rate, keeps boards outside the analytics file, an
       ],
       layout: [
         ...builtinBoards().automation.layout,
-        { component_id: "pie", x: 0, y: 10, w: 4, h: 4 },
+        { component_id: "pie", x: 0, y: 11, w: 4, h: 4 },
       ],
     }), (error) => error instanceof BoardError);
     for (let index = 0; index < 9; index += 1) {

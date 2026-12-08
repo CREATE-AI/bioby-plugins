@@ -343,10 +343,10 @@ interface Board {
 | 运行次数 | `number` | `run_count` | — |
 | 失败率 | `number` | `failure_rate` | — |
 | 每日趋势 | `bar` | `run_count` | 粒度 `day` |
-| 每日已失败 | `bar` | `failed_count` | 粒度 `day`，并带上与失败率不能相除的说明 |
-| 按链路 | `table` | `run_count` | 拆分 `recipe_id` |
-| 按执行器 | `table` | `run_count` | 拆分 `executor_type` |
+| 四项 token | `bar` | `uncached_input_tokens`，对比 `cache_read_tokens`、`cache_write_tokens`、`output_tokens` | 粒度 `day` |
 | 按触发方式 | `table` | `run_count` | 拆分 `trigger_kind` |
+| 按执行器 | `table` | `run_count` | 拆分 `executor_type` |
+| 按链路 | `table` | `run_count` | 拆分 `recipe_id` |
 
 **会话响应** `conversations`，默认 `last_7_days`。
 
@@ -358,8 +358,7 @@ interface Board {
 | 当前未回复 | `conversations` | `number` | `unreplied_count` | — |
 | 等待最久 | `conversations` | `table` | `unreplied_count` | 列出未回复会话，按首次入站从早到晚。忽略时间 |
 | 按渠道 | `conversations` | `table` | `first_response_median` | 拆分 `source` |
-| 按会话 | `conversations` | `table` | `first_response_median` | 列出有回复的会话，按 `first_response_ms` 从短到长 |
-| 每日入站 | `messages` | `bar` | `inbound_count` | 粒度 `day` |
+| 会话编排列表 | `conversations` | `list` | `orchestration` | 全部渠道，按最近活动倒序，占满一行 |
 
 用户复制一块内置看板之后，可以改组件、改筛选、改布局。内置看板本身复位后回到上表。
 
