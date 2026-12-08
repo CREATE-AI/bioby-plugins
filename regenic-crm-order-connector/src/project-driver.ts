@@ -6,7 +6,7 @@ import {
   type JsonValue,
   type SyncSource,
 } from "@regenic/domain";
-import { brandIdsOf, pageChoices, projectIdsOf } from "./brands";
+import { ALL_SCOPE, allBrandChoice, brandIdsOf, brandQueryIds, pageChoices, projectIdsOf, selectsAll } from "./brands";
 import { freshDirectoryMemory, listDirectoryPage, pageSelectedHeads } from "./directory";
 import {
   asSyncError,
@@ -122,9 +122,9 @@ export const crmProjectSyncDriver: ChannelDriver = {
         try {
           const store = await openProjectStore(installation, host);
           const mode = projectSelectionOf(installation.config);
-          const brands = brandIdsOf(installation.config);
+          const brands = brandQueryIds(installation.config);
           const scope = projectListArgs(installation.config);
-          const key = `${mode}:${scope.limit ?? ""}:${brands.join(",")}:${scope.projectIds.join(",")}`;
+          const key = `${mode}:${scope.limit ?? ""}:${brands ? brands.join(",") : ALL_SCOPE}:${scope.projectIds.join(",")}`;
           return await listDirectoryPage<ProjectHead>({
             cursor,
             concurrency: PROJECT_DIRECTORY_PAGE,
@@ -243,7 +243,7 @@ export const crmProjectSyncDriver: ChannelDriver = {
           required: false,
           multiple: true,
           dynamic_options: true,
-          options_depends_on: ["mongo_uri", "mongo_db"],
+          options_depends_on: ["mongo_uri", "mongo_db", "brand_ids"],
           option_labels_key: "brand_names",
           placeholder: "field.brands.placeholder",
         },
@@ -331,12 +331,17 @@ export const crmProjectSyncDriver: ChannelDriver = {
     try {
       if (field === "brand_ids") {
         const selected = await savedChoiceIds(env, values, "brand_ids", PROJECT_CONNECTOR_TYPE);
-        const listed = await listBrandChoices(saved.uri, saved.db);
+        if (selectsAll(selected)) {
+          return { options: [allBrandChoice()] };
+        }
+        const listed = [allBrandChoice(), ...await listBrandChoices(saved.uri, saved.db)];
         return pageChoices(await withMissingBrands(saved, listed, selected), query, cursor, limit, selected);
       }
-      const brands = brandIdsOf({ brand_ids: values?.brand_ids });
+      const brands = brandQueryIds({ brand_ids: values?.brand_ids });
       const selected = await savedChoiceIds(env, values, "project_ids", PROJECT_CONNECTOR_TYPE);
-      const listed = brands.length === 0 ? [] : await listProjectChoices(saved.uri, saved.db, brands);
+      const listed = brands && brands.length === 0
+        ? []
+        : await listProjectChoices(saved.uri, saved.db, brands ?? [], brands === undefined);
       return pageChoices(await withMissingProjects(saved, listed, selected), query, cursor, limit, selected);
     } catch {
       throw new ChannelDriverError("sync_failed", field === "brand_ids" ? "读取品牌失败" : "读取项目失败");
@@ -364,7 +369,7 @@ export function projectInstallConfig(config: Record<string, unknown>): Record<st
   }
   const db = stringOf(config.mongo_db) || (uri ? databaseFromUri(uri) : "");
   const selection = projectSelectionOf(config);
-  const brandIds = brandIdsOf(config);
+  const brandIds = selectsAll(config.brand_ids) ? [ALL_SCOPE] : brandIdsOf(config);
   const brandNames = stringList(config.brand_names);
   const projectIds = selection === "pick" ? projectIdsOf(config) : [];
   const projectNames = stringList(config.project_names);
@@ -437,8 +442,8 @@ function projectPushInput(
     concurrency: 4,
     pageSize: ORDER_PAGE_SIZE,
     listHeads: async () => {
-      const brands = brandIdsOf(installation.config);
-      if (brands.length === 0) {
+      const brands = brandQueryIds(installation.config);
+      if (brands && brands.length === 0) {
         return [];
       }
       const mode = projectSelectionOf(installation.config);

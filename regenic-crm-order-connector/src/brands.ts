@@ -3,6 +3,16 @@ import type { CopyRef } from "@regenic/domain";
 /** 表单里「全部品牌」「全部项目」用的编号。不是数据库里的 id。 */
 export const ALL_SCOPE = "*";
 
+/** 品牌列表第一项。勾上以后包含每一个品牌。 */
+export function allBrandChoice(): {
+  value: string;
+  label: { key: string };
+  title: string;
+  kind: "all";
+} {
+  return { value: ALL_SCOPE, label: { key: "option.brands.all" }, title: "全部品牌 all brands", kind: "all" };
+}
+
 /** 安装表单里选中的品牌 id。可以一个，也可以多个。空着表示还没选。「全部」不放在这份名单里。 */
 export function brandIdsOf(config: Record<string, unknown>): string[] {
   return concreteIds(config.brand_ids);

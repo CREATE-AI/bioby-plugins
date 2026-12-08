@@ -35,7 +35,7 @@ import {
   subjectCatalog as deliverySubjectCatalog,
   threadId,
 } from "./locators";
-import { ALL_SCOPE, brandIdsOf, brandQueryIds, pageChoices, projectIdsOf, projectQueryIds, selectsAll, uniqueStrings } from "./brands";
+import { ALL_SCOPE, allBrandChoice, brandIdsOf, brandQueryIds, pageChoices, projectIdsOf, projectQueryIds, selectsAll, uniqueStrings } from "./brands";
 import { listBrandChoices, listBrandChoicesByIds, listChooserHeads, listOrderHeadsByIds, listProjectChoices, listProjectChoicesByIds, mongoStore } from "./mongo-store";
 import { bindPushWebhook, clearPushArmed, forgetPushHost, kickPush, markPushArmed, pushArmed, readPushProgress, rememberPushHost, startDeliveryPush, stopPush } from "./push";
 import type { DeliveryStore, OpenOrderHead } from "./model";
@@ -745,7 +745,7 @@ function allChoice(kind: "brands" | "projects"): {
   kind: "all";
 } {
   if (kind === "brands") {
-    return { value: ALL_SCOPE, label: { key: "option.brands.all" }, title: "全部品牌 all brands", kind: "all" };
+    return allBrandChoice();
   }
   return { value: ALL_SCOPE, label: { key: "option.projects.all" }, title: "全部项目 all projects", kind: "all" };
 }
