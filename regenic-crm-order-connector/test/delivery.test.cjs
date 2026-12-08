@@ -28,7 +28,7 @@ const { advanceDelivery, emptyOrderCursor, parseOrderCursor } = require("../dist
 const { formatReviewChange } = require("../dist/review-log");
 const { deliveryCursorKey } = require("../dist/cursor-store");
 const { settleEndedThread, setThreadFoldClient } = require("../dist/thread-fold");
-const { isEndedStatus } = require("../dist/status");
+const { isEndedStatus, statusCode } = require("../dist/status");
 const { influencerMailScope, pinDatabaseUri } = require("../dist/mongo-store");
 const { mailBelongs } = require("../dist/model");
 const { decodeDocument, decodeStoredText } = require("../dist/stored-text");
@@ -1463,7 +1463,46 @@ test("stored system steps are rewritten with a readable speaker", async () => {
   const ops = page.records.find((record) => record.external_id.endsWith("-ops"));
   assert.equal(ops.operation, "revise");
   assert.equal(recordSpeaker(ops), "给运营");
-  assert.equal(page.cursor.face, 5);
+  assert.equal(page.cursor.face, 7);
+});
+
+test("an order card with status names is rewritten once with status codes", async () => {
+  const cursor = emptyOrderCursor();
+  cursor.stage = "live";
+  cursor.face = 6;
+  cursor.status = "FOLLOWING";
+  cursor.fp.context = "old";
+  const page = await advanceDelivery({
+    orderId: "a",
+    order: order({ status: "FOLLOWING", selectedTime: "2026-11-01T08:00:00.000Z" }),
+    project: project(),
+    store: emptyStore(),
+    cursor,
+    pageSize: 20,
+    now: "2026-11-07T03:00:00.000Z",
+  });
+  const context = page.records.find((record) => record.external_id.endsWith(":context"));
+  assert.equal(context.operation, "revise");
+  assert.equal(recordSurface(context).conversation_attributes.delivery_status, "FOLLOWING");
+  assert.equal(recordSurface(context).conversation_attributes.selected_on, "2026-11-01");
+  assert.equal(page.cursor.face, 7);
+  const again = await advanceDelivery({
+    orderId: "a",
+    order: order({ status: "FOLLOWING", selectedTime: "2026-11-01T08:00:00.000Z" }),
+    project: project(),
+    store: emptyStore(),
+    cursor: parseOrderCursor(JSON.stringify(page.cursor)),
+    pageSize: 20,
+    now: "2026-11-07T04:00:00.000Z",
+  });
+  assert.equal(again.records.some((record) => record.external_id.endsWith(":context")), false);
+});
+
+test("a status stored as its Chinese name is written as its code", () => {
+  assert.equal(statusCode("已放弃"), "ABANDONED");
+  assert.equal(statusCode(" FOLLOWING "), "FOLLOWING");
+  assert.equal(statusCode("某个新状态"), "某个新状态");
+  assert.equal(statusCode(""), undefined);
 });
 
 test("an old summary is removed and a later round does not add one", async () => {

@@ -3,7 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import { catalog } from "./catalog.mjs";
 import { openBoards } from "./boards.mjs";
-import { BoardError, queryBoard, queryDetail, queryList, recipeSummary } from "./query.mjs";
+import { attributeFields, attributeValues, BoardError, queryBoard, queryDetail, queryList, recipeSummary } from "./query.mjs";
 import { openStore } from "./store.mjs";
 import { pageHtml } from "./page.mjs";
 
@@ -87,7 +87,7 @@ const server = createServer(async (request, response) => {
         send(response, 404, { error: "看板不存在" });
         return;
       }
-      send(response, 200, queryBoard(store.database, board));
+      send(response, 200, cached("board", board, () => queryBoard(store.database, board)));
       return;
     }
     if (request.method === "POST" && url.pathname === "/api/detail") {
@@ -115,14 +115,35 @@ const server = createServer(async (request, response) => {
         send(response, 404, { error: "看板不存在" });
         return;
       }
-      send(response, 200, queryList(store.database, board, body));
+      send(response, 200, cached("list", [board, body], () => queryList(store.database, board, body)));
+      return;
+    }
+    if (request.method === "GET" && url.pathname === "/api/attributes") {
+      send(response, 200, attributeFields(store.database, url.searchParams.get("source") ?? ""));
+      return;
+    }
+    if (request.method === "GET" && url.pathname === "/api/attribute-values") {
+      send(response, 200, attributeValues(
+        store.database,
+        url.searchParams.get("source") ?? "",
+        url.searchParams.get("key") ?? "",
+      ));
       return;
     }
     if (request.method === "GET" && url.pathname === "/api/sources") {
+      const live = new Map((await sourceNames()).map((item) => [item.source, item]));
+      const saved = new Map(store.sourceCatalog().map((item) => [item.source, item]));
       send(response, 200, store.database
         .prepare(`SELECT DISTINCT source FROM conversations WHERE source IS NOT NULL AND source != '' ORDER BY source`)
         .all()
-        .map((row) => row.source));
+        .map((row) => {
+          const current = live.get(row.source) ?? saved.get(row.source);
+          return {
+            source: row.source,
+            label: current?.label || row.source,
+            fields: current?.conversation_fields ?? [],
+          };
+        }));
       return;
     }
     if (request.method === "GET" && url.pathname === "/summary/recipe") {
@@ -192,7 +213,7 @@ async function rebuild() {
       continue;
     }
     epoch = page.epoch;
-    for (const change of page.changes ?? []) store.apply(change, { fromSnapshot: true });
+    store.applyBatch(page.changes, { fromSnapshot: true });
     next = page.next ?? next;
     pages += 1;
     state.progress = `正在重建 ${pages}`;
@@ -214,9 +235,8 @@ async function readForward() {
   while (true) {
     const page = await feed(`/v1/extension/feed?after=${encodeURIComponent(next)}&limit=500`);
     if (page.epoch !== savedEpoch) throw Object.assign(new Error("epoch"), { code: "rebuild_required" });
-    for (const change of page.changes ?? []) store.apply(change);
     next = page.next ?? next;
-    store.setMeta("next", next);
+    store.applyBatch(page.changes, {}, { next });
     if (!page.has_more) {
       state.caughtUpAt = new Date().toISOString();
       store.setMeta("caught_up_at", state.caughtUpAt);
@@ -226,11 +246,44 @@ async function readForward() {
         state.caughtUpAt = new Date().toISOString();
         store.setMeta("caught_up_at", state.caughtUpAt);
       }
-      for (const change of waited.changes ?? []) store.apply(change);
       next = waited.next ?? next;
-      store.setMeta("next", next);
+      store.applyBatch(waited.changes, {}, { next });
     }
   }
+}
+
+const results = new Map();
+
+/** Same request, same data and same minute give the same answer; relative ranges move with the clock. */
+function cached(kind, input, compute) {
+  const key = `${kind}\n${store.revision}\n${Math.floor(Date.now() / 60_000)}\n${JSON.stringify(input)}`;
+  if (results.has(key)) {
+    const value = results.get(key);
+    results.delete(key);
+    results.set(key, value);
+    return value;
+  }
+  const value = compute();
+  results.set(key, value);
+  if (results.size > 64) results.delete(results.keys().next().value);
+  return value;
+}
+
+const names = { at: 0, sources: [] };
+
+/** Names come from the kernel's source catalog. The last copy is kept in the analysis database. */
+async function sourceNames() {
+  if (Date.now() - names.at < 60_000 && names.sources.length > 0) return names.sources;
+  try {
+    const body = await feed("/v1/extension/sources?locale=zh");
+    names.sources = Array.isArray(body?.sources) ? body.sources : [];
+    names.at = Date.now();
+    store.rememberSources(names.sources);
+  } catch {
+    names.at = Date.now() - 50_000;
+    if (names.sources.length === 0) names.sources = store.sourceCatalog();
+  }
+  return names.sources;
 }
 
 async function feed(path) {

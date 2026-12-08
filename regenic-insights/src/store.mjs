@@ -2,16 +2,16 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-const SCHEMA_VERSION = "1";
+const SCHEMA_VERSION = "2";
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 
 const SCHEMA = `
   CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
-  CREATE TABLE seen (
+  CREATE TABLE applied (
     kind TEXT NOT NULL,
     record_id TEXT NOT NULL,
-    seq TEXT NOT NULL,
-    PRIMARY KEY (kind, record_id, seq)
+    seq INTEGER NOT NULL,
+    PRIMARY KEY (kind, record_id)
   );
   CREATE TABLE messages (
     record_id TEXT PRIMARY KEY,
@@ -27,6 +27,7 @@ const SCHEMA = `
     display_name TEXT,
     source TEXT,
     last_activity_at TEXT,
+    attributes_json TEXT,
     first_inbound_at TEXT,
     first_response_at TEXT,
     first_response_ms INTEGER,
@@ -51,6 +52,15 @@ const SCHEMA = `
     status TEXT,
     created_at TEXT,
     updated_at TEXT,
+    result_summary TEXT,
+    input_tokens INTEGER,
+    uncached_input_tokens INTEGER,
+    cache_read_tokens INTEGER,
+    cache_write_tokens INTEGER,
+    output_tokens INTEGER,
+    cost_amount TEXT,
+    cost_currency TEXT,
+    model TEXT,
     ended_at TEXT,
     ended_at_approximate INTEGER NOT NULL DEFAULT 0
   );
@@ -71,11 +81,17 @@ const SCHEMA = `
     created_at TEXT,
     updated_at TEXT
   );
+  CREATE TABLE source_names (
+    source TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    fields_json TEXT NOT NULL
+  );
 `;
 
 export function openStore(path) {
   mkdirSync(dirname(path), { recursive: true });
   const database = new DatabaseSync(path);
+  database.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;`);
   const version = readMeta(database, "schema_version");
   if (version && version !== SCHEMA_VERSION) {
     reset(database);
@@ -83,13 +99,37 @@ export function openStore(path) {
     database.exec(SCHEMA);
     writeMeta(database, "schema_version", SCHEMA_VERSION);
   }
+  ensureRunTokenColumns(database);
+  ensureSourceNames(database);
+  ensureApplied(database);
+  database.exec(INDEXES);
+  let revision = 0;
   return {
     database,
+    /** Bumps whenever stored rows change, so callers can cache query results. */
+    get revision() {
+      return revision;
+    },
     apply(change, options = {}) {
       applyChange(database, change, options);
+      revision += 1;
+    },
+    /** One transaction per page: the rows and the saved feed position commit together. */
+    applyBatch(changes, options = {}, meta = {}) {
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        for (const change of changes ?? []) applyChange(database, change, options);
+        for (const [key, value] of Object.entries(meta)) writeMeta(database, key, value);
+        database.exec("COMMIT");
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+      if ((changes ?? []).length > 0) revision += 1;
     },
     reset() {
       reset(database);
+      revision += 1;
     },
     meta(key) {
       return readMeta(database, key);
@@ -97,29 +137,119 @@ export function openStore(path) {
     setMeta(key, value) {
       writeMeta(database, key, value);
     },
+    rememberSources(sources) {
+      const write = database.prepare(`
+        INSERT INTO source_names (source, label, fields_json) VALUES (?, ?, ?)
+        ON CONFLICT(source) DO UPDATE SET label = excluded.label, fields_json = excluded.fields_json
+      `);
+      for (const item of sources ?? []) {
+        if (!item || typeof item.source !== "string" || !item.source.trim()) continue;
+        const fields = Array.isArray(item.conversation_fields) ? item.conversation_fields
+          : Array.isArray(item.fields) ? item.fields : [];
+        write.run(
+          item.source,
+          typeof item.label === "string" && item.label.trim() ? item.label.trim() : item.source,
+          JSON.stringify(fields.filter((field) => field && typeof field.key === "string")),
+        );
+      }
+    },
+    sourceCatalog() {
+      return database.prepare(`SELECT source, label, fields_json FROM source_names ORDER BY source`).all()
+        .map((row) => ({
+          source: row.source,
+          label: row.label || row.source,
+          conversation_fields: parseFields(row.fields_json),
+        }));
+    },
   };
+}
+
+const INDEXES = `
+  CREATE INDEX IF NOT EXISTS messages_thread_idx ON messages (thread_id, occurred_at);
+  CREATE INDEX IF NOT EXISTS messages_occurred_idx ON messages (occurred_at);
+  CREATE INDEX IF NOT EXISTS conversations_activity_idx ON conversations (last_activity_at DESC, thread_id);
+  CREATE INDEX IF NOT EXISTS conversations_source_idx ON conversations (source, last_activity_at DESC, thread_id);
+  CREATE INDEX IF NOT EXISTS conversations_inbound_idx ON conversations (first_inbound_at);
+  CREATE INDEX IF NOT EXISTS work_items_thread_idx ON work_items (thread_id, updated_at);
+  CREATE INDEX IF NOT EXISTS work_runs_item_idx ON work_runs (work_item_id, created_at);
+  CREATE INDEX IF NOT EXISTS work_runs_created_idx ON work_runs (created_at);
+`;
+
+/** Older files kept one row per change. Keep only the last applied position per record. */
+function ensureApplied(database) {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS applied (
+      kind TEXT NOT NULL,
+      record_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      PRIMARY KEY (kind, record_id)
+    )
+  `);
+  const old = database.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'seen'`).get();
+  if (!old) return;
+  database.exec(`
+    BEGIN;
+    INSERT OR REPLACE INTO applied (kind, record_id, seq)
+      SELECT kind, record_id, MAX(CAST(seq AS INTEGER)) FROM seen GROUP BY kind, record_id;
+    DROP TABLE seen;
+    COMMIT;
+  `);
+}
+
+function ensureSourceNames(database) {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS source_names (
+      source TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      fields_json TEXT NOT NULL
+    )
+  `);
+}
+
+function parseFields(raw) {
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((field) => field && typeof field.key === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function ensureRunTokenColumns(database) {
+  const names = new Set(database.prepare("PRAGMA table_info(work_runs)").all().map((row) => row.name));
+  for (const name of ["uncached_input_tokens", "cache_read_tokens", "cache_write_tokens"]) {
+    if (!names.has(name)) database.exec(`ALTER TABLE work_runs ADD COLUMN ${name} INTEGER`);
+  }
 }
 
 function reset(database) {
   database.exec(`
     DROP TABLE IF EXISTS seen;
+    DROP TABLE IF EXISTS applied;
     DROP TABLE IF EXISTS messages;
     DROP TABLE IF EXISTS conversations;
     DROP TABLE IF EXISTS work_items;
     DROP TABLE IF EXISTS work_runs;
     DROP TABLE IF EXISTS work_run_states;
     DROP TABLE IF EXISTS deliveries;
+    DROP TABLE IF EXISTS source_names;
     DROP TABLE IF EXISTS meta;
   `);
   database.exec(SCHEMA);
+  database.exec(INDEXES);
   writeMeta(database, "schema_version", SCHEMA_VERSION);
 }
 
 function applyChange(database, change, options) {
-  const inserted = database
-    .prepare(`INSERT OR IGNORE INTO seen (kind, record_id, seq) VALUES (?, ?, ?)`)
-    .run(change.kind, change.record_id, String(change.seq));
-  if (inserted.changes === 0) return;
+  const seq = Number(change.seq) || 0;
+  const known = database
+    .prepare(`SELECT seq FROM applied WHERE kind = ? AND record_id = ?`)
+    .get(change.kind, change.record_id);
+  if (known && seq <= known.seq) return;
+  database.prepare(`
+    INSERT INTO applied (kind, record_id, seq) VALUES (?, ?, ?)
+    ON CONFLICT(kind, record_id) DO UPDATE SET seq = excluded.seq
+  `).run(change.kind, change.record_id, seq);
   const record = change.record ?? {};
   if (change.kind === "message") applyMessage(database, change, record);
   else if (change.kind === "conversation") applyConversation(database, change, record);
@@ -173,18 +303,37 @@ function applyConversation(database, change, record) {
     return;
   }
   database.prepare(`
-    INSERT INTO conversations (thread_id, display_name, source, last_activity_at)
-    VALUES (?, ?, ?, ?)
+    INSERT INTO conversations (thread_id, display_name, source, last_activity_at, attributes_json)
+    VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(thread_id) DO UPDATE SET
       display_name = excluded.display_name,
       source = excluded.source,
-      last_activity_at = excluded.last_activity_at
+      last_activity_at = excluded.last_activity_at,
+      attributes_json = excluded.attributes_json
   `).run(
     change.record_id,
     record.display_name ?? null,
     record.source ?? null,
     record.last_activity_at ?? null,
+    attributesJson(record.attributes),
   );
+}
+
+function attributesJson(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const attributes = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === "string" && item.trim()) attributes[key] = item.trim();
+  }
+  return Object.keys(attributes).length ? JSON.stringify(attributes) : null;
+}
+
+function tokenCount(value) {
+  return Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+function textOrNull(value) {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
 function applyRun(database, change, record, fromSnapshot) {
@@ -215,8 +364,9 @@ function applyRun(database, change, record, fromSnapshot) {
   database.prepare(`
     INSERT INTO work_runs (
       id, work_item_id, recipe_id, executor_type, trigger_kind, status,
-      created_at, updated_at, ended_at, ended_at_approximate
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      created_at, updated_at, result_summary, uncached_input_tokens, cache_read_tokens,
+      cache_write_tokens, output_tokens, ended_at, ended_at_approximate
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       work_item_id = excluded.work_item_id,
       recipe_id = excluded.recipe_id,
@@ -225,6 +375,11 @@ function applyRun(database, change, record, fromSnapshot) {
       status = excluded.status,
       created_at = excluded.created_at,
       updated_at = excluded.updated_at,
+      result_summary = excluded.result_summary,
+      uncached_input_tokens = excluded.uncached_input_tokens,
+      cache_read_tokens = excluded.cache_read_tokens,
+      cache_write_tokens = excluded.cache_write_tokens,
+      output_tokens = excluded.output_tokens,
       ended_at = excluded.ended_at,
       ended_at_approximate = excluded.ended_at_approximate
   `).run(
@@ -236,6 +391,11 @@ function applyRun(database, change, record, fromSnapshot) {
     status,
     record.created_at ?? null,
     record.updated_at ?? null,
+    textOrNull(record.result_summary),
+    tokenCount(record.uncached_input_tokens),
+    tokenCount(record.cache_read_tokens),
+    tokenCount(record.cache_write_tokens),
+    tokenCount(record.output_tokens),
     endedAt,
     approximate,
   );

@@ -1,4 +1,10 @@
 import type { SubjectCatalog } from "@regenic/domain";
+import { DELIVERY_STATUS_CODES, statusCopyKey } from "./status";
+
+/** 回款状态里有名字的编码。其余回款状态原样写，统计里显示编码本身。 */
+export const COLLECTION_STATUS_CODES = ["COLLECTING", "COLLECTED"] as const;
+export const PROJECT_LEVEL_CODES = ["LARGE", "MEDIUM", "SMALL"] as const;
+export const PROJECT_STATUS_CODES = ["DRAFT", "IN_PROGRESS", "PAUSED", "ENDED"] as const;
 
 export const SOURCE = "crm-delivery";
 export const CONNECTOR_TYPE = "crm-delivery-sync";
@@ -41,6 +47,23 @@ export function externalId(orderId: string, step: string): string {
 export function subjectCatalog(): SubjectCatalog {
   return {
     kinds: [{ id: UNIT_KIND, label: "kind.order" }],
+    conversation_fields: [
+      {
+        key: "delivery_status",
+        label: "attribute.deliveryStatus",
+        type: "enum",
+        options: DELIVERY_STATUS_CODES.map((code) => ({ value: code, label: statusCopyKey(code) })),
+      },
+      {
+        key: "collection_status",
+        label: "attribute.collectionStatus",
+        type: "enum",
+        options: COLLECTION_STATUS_CODES.map((code) => ({ value: code, label: `collection.${code}` })),
+      },
+      { key: "creator_name", label: "attribute.creatorName" },
+      { key: "creator_url", label: "attribute.creatorUrl" },
+      { key: "selected_on", label: "attribute.selectedOn", type: "date" },
+    ],
   };
 }
 
@@ -76,5 +99,22 @@ export function taggedThreadName(tag: "项目" | "交付订单", name: string): 
 export function projectSubjectCatalog(): SubjectCatalog {
   return {
     kinds: [{ id: PROJECT_UNIT_KIND, label: "kind.project" }],
+    conversation_fields: [
+      { key: "project_name", label: "attribute.projectName" },
+      {
+        key: "project_level",
+        label: "attribute.projectLevel",
+        type: "enum",
+        options: PROJECT_LEVEL_CODES.map((code) => ({ value: code, label: `projectLevel.${code}` })),
+      },
+      // 一个项目可以有几个响应级别，写成一串文字。按单个级别筛选要等协议支持多值。
+      { key: "response_level", label: "attribute.responseLevel" },
+      {
+        key: "project_status",
+        label: "attribute.projectStatus",
+        type: "enum",
+        options: PROJECT_STATUS_CODES.map((code) => ({ value: code, label: `projectStatus.${code}` })),
+      },
+    ],
   };
 }

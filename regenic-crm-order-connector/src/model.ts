@@ -79,6 +79,8 @@ export interface OrderDoc {
   deliveryOwner?: string;
   /** selectedWorkflow.selectedRemark。客户怎么选的：直接下单还是砍价，合作平台和形式。 */
   selectedRemark?: string;
+  /** selectedWorkflow.selectedTime。选中日期。 */
+  selectedTime?: string;
   /** selectedWorkflow.publishTime。 */
   publishTime?: string;
   isDeleted?: boolean;
@@ -231,6 +233,8 @@ export interface ProjectHead {
 export interface ProjectInfoDoc extends ProjectDoc {
   status?: string;
   level?: string;
+  /** 达人响应度偏好。EXTREME_HIGH / HIGH / MEDIUM / LOW。 */
+  responseLevels?: string[];
   isDeleted?: boolean;
   description?: string;
   descriptionExtra?: string;

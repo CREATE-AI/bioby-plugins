@@ -1,16 +1,28 @@
 import {
   ADDITIVE,
+  ATTRIBUTE_WITHIN,
   DIMENSIONS,
   ENUMS,
   FAILED_NOTE,
+  LIST_BASE_COLUMNS,
   LIST_ITEM_STATUSES,
   LIST_MEASURE,
   LIST_RUN_STATUSES,
   LIST_SORTS,
+  LIST_SORTS_DESC,
   MEASURES,
+  SCALES,
 } from "./catalog.mjs";
 
 const LIST_PAGE = 20;
+const LIST_PAGE_SIZES = [10, 20, 50, 100];
+const ATTRIBUTE_KEY = /^[a-z][a-z0-9_]{0,31}$/;
+const COLUMN_WIDTH_MIN = 60;
+const COLUMN_WIDTH_MAX = 800;
+const LIST_FROZEN_MAX = 5;
+const DATE_VALUE = /^\d{4}-\d{2}-\d{2}$/;
+const DATETIME_VALUE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+const NUMBER_VALUE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
 
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 
@@ -166,79 +178,216 @@ function columnFilters(raw) {
 }
 
 function listPage(database, component, filter, now, offset, filters = {}) {
-  const rows = listRows(database, component, filter, now, filters);
-  const total = rows.length;
-  const last = Math.max(0, Math.floor((total - 1) / LIST_PAGE) * LIST_PAGE);
-  const start = Math.min(last, Math.max(0, Math.floor((Number(offset) || 0) / LIST_PAGE) * LIST_PAGE));
+  const query = listQuery(component, filter, now, filters, database);
+  const total = database.prepare(`SELECT COUNT(*) AS total ${query.from}`).get(...query.params).total;
+  const size = component.page_size || LIST_PAGE;
+  const last = Math.max(0, Math.floor((total - 1) / size) * size);
+  const start = Math.min(last, Math.max(0, Math.floor((Number(offset) || 0) / size) * size));
+  const rows = total === 0 ? [] : database.prepare(`
+    SELECT c.thread_id, c.display_name, c.source, c.last_activity_at, c.is_unreplied, c.attributes_json,
+           i.status AS item_status,
+           r.id AS run_id, r.status AS run_status, r.created_at AS run_at, r.result_summary,
+           r.uncached_input_tokens, r.cache_read_tokens, r.cache_write_tokens, r.output_tokens
+    ${query.from}
+    ORDER BY ${query.order}
+    LIMIT ? OFFSET ?
+  `).all(...query.params, size, start);
   return {
     presentation: "list",
     style: total === 0 ? "zero" : "value",
     total,
     offset: start,
-    limit: LIST_PAGE,
-    rows: rows.slice(start, start + LIST_PAGE),
+    limit: size,
+    fields: attributeFields(database, listSource(component, filter)),
+    rows: rows.map(listRow),
   };
 }
 
-function listRows(database, component, filter, now, filters = {}) {
+export function attributeValues(database, source, key) {
+  if (!source || !ATTRIBUTE_KEY.test(key || "")) return [];
+  return database.prepare(`
+    SELECT json_extract(attributes_json, '$.' || ?) AS value, COUNT(*) AS total
+    FROM conversations
+    WHERE source = ?
+      AND json_valid(attributes_json)
+      AND json_type(attributes_json) = 'object'
+      AND json_extract(attributes_json, '$.' || ?) IS NOT NULL
+    GROUP BY value
+    ORDER BY total DESC, value
+    LIMIT 50
+  `).all(key, source, key)
+    .map((row) => (typeof row.value === "string" ? row.value : ""))
+    .filter((value) => value.trim());
+}
+
+export function attributeFields(database, source) {
+  if (!source) return [];
+  return database.prepare(`
+    SELECT DISTINCT j.key AS key
+    FROM conversations c, json_each(c.attributes_json) j
+    WHERE c.source = ? AND json_valid(c.attributes_json) AND json_type(c.attributes_json) = 'object'
+    ORDER BY j.key
+  `).all(source)
+    .map((row) => row.key)
+    .filter((key) => ATTRIBUTE_KEY.test(key))
+    .map((key) => ({ key }));
+}
+
+function listSource(component, filter) {
+  if (component.source && filter.channel && component.source !== filter.channel) return "";
+  return component.source || filter.channel || "";
+}
+
+/**
+ * Each conversation joins its latest work item (inside the board's recipe when one is set)
+ * and that item's latest run. Indexed lookups keep this per row, so the page never loads
+ * the whole table.
+ */
+function listQuery(component, filter, now, filters, database) {
   const range = resolveRange(filter, now);
-  const includes = (value, needle) => String(value ?? "").toLocaleLowerCase().includes(needle.toLocaleLowerCase());
-  const items = new Map();
-  for (const item of database.prepare(`SELECT id, thread_id, recipe_id, status, updated_at FROM work_items`).all()) {
-    if (!item.thread_id || (filter.recipe_id && item.recipe_id !== filter.recipe_id)) continue;
-    const known = items.get(item.thread_id);
-    if (!known || String(item.updated_at) > String(known.updated_at)) items.set(item.thread_id, item);
+  const params = [];
+  const where = [];
+  const itemRecipe = filter.recipe_id ? "AND recipe_id = ?" : "";
+  if (filter.recipe_id) params.push(filter.recipe_id);
+  const same = (sql, value) => {
+    where.push(sql);
+    params.push(value);
+  };
+  if (filter.channel) same("c.source = ?", filter.channel);
+  if (component.source) same("c.source = ?", component.source);
+  if (component.in_range) {
+    where.push("c.last_activity_at >= ? AND c.last_activity_at < ?");
+    params.push(range.from, range.to);
   }
-  const runs = new Map();
-  for (const run of database.prepare(`SELECT id, work_item_id, status, created_at FROM work_runs`).all()) {
-    const known = runs.get(run.work_item_id);
-    if (!known || String(run.created_at) > String(known.created_at)) runs.set(run.work_item_id, run);
+  if (component.unreplied_only) where.push("c.is_unreplied = 1");
+  if (filter.recipe_id) where.push("i.id IS NOT NULL");
+  const anyOf = (column, values) => {
+    where.push(`COALESCE(${column}, 'none') IN (${values.map(() => "?").join(", ")})`);
+    params.push(...values);
+  };
+  if (component.item_statuses) anyOf("i.status", component.item_statuses);
+  if (component.run_statuses) anyOf("r.status", component.run_statuses);
+  if (filters.title) same("instr(lower(COALESCE(NULLIF(c.display_name, ''), c.thread_id)), lower(?)) > 0", filters.title);
+  if (filters.source) same("COALESCE(c.source, '') = ?", filters.source);
+  if (filters.item_status) same("COALESCE(i.status, 'none') = ?", filters.item_status);
+  if (filters.run_status) same("COALESCE(r.status, 'none') = ?", filters.run_status);
+  if (filters.activity_on) {
+    const [year, month, day] = filters.activity_on.split("-").map(Number);
+    const next = addDays(year, month, day, 1);
+    where.push("c.last_activity_at >= ? AND c.last_activity_at < ?");
+      params.push(
+      utcFromZoned(year, month, day, range.timezone),
+      utcFromZoned(next.year, next.month, next.day, range.timezone),
+    );
   }
-  const rows = database.prepare(`
-    SELECT thread_id, display_name, source, last_activity_at, is_unreplied FROM conversations
-  `).all().flatMap((row) => {
-    const source = row.source ?? "";
-    if (filter.channel && source !== filter.channel) return [];
-    if (component.source && source !== component.source) return [];
-    if (component.in_range && !(row.last_activity_at >= range.from && row.last_activity_at < range.to)) return [];
-    if (component.unreplied_only && row.is_unreplied !== 1) return [];
-    const item = items.get(row.thread_id);
-    if (filter.recipe_id && !item) return [];
-    const run = item ? runs.get(item.id) : undefined;
-    if (component.item_statuses && !component.item_statuses.includes(item?.status ?? "none")) return [];
-    if (component.run_statuses && !component.run_statuses.includes(run?.status ?? "none")) return [];
-    const title = row.display_name || row.thread_id;
-    if (filters.title && !includes(title, filters.title)) return [];
-    if (filters.source && source !== filters.source) return [];
-    if (filters.item_status && (item?.status ?? "none") !== filters.item_status) return [];
-    if (filters.run_status && (run?.status ?? "none") !== filters.run_status) return [];
-    if (filters.activity_on) {
-      if (!row.last_activity_at) return [];
-      const parts = zonedParts(new Date(row.last_activity_at), range.timezone);
-      if (`${parts.year}-${parts.month}-${parts.day}` !== filters.activity_on) return [];
-    }
-    return [{
-      key: row.thread_id,
-      target: "thread",
-      record_id: row.thread_id,
-      label: row.display_name || row.thread_id,
-      source,
-      last_activity_at: row.last_activity_at ?? null,
-      unreplied: row.is_unreplied === 1,
-      item_status: item?.status ?? null,
-      run_id: run?.id ?? null,
-      run_status: run?.status ?? null,
-      run_at: run?.created_at ?? null,
-    }];
-  });
-  const byActivity = (left, right) =>
-    String(right.last_activity_at ?? "").localeCompare(String(left.last_activity_at ?? "")) ||
-    String(left.key).localeCompare(String(right.key));
-  if (component.sort === "last_run") {
-    return rows.sort((left, right) =>
-      String(right.run_at ?? "").localeCompare(String(left.run_at ?? "")) || byActivity(left, right));
+  const source = listSource(component, filter);
+  if (source) {
+    applyAttributeFilters(where, params, expandEnumChoices(database, source, component.attribute_filters), range.timezone, now);
   }
-  return rows.sort(byActivity);
+  return {
+    from: `
+      FROM conversations c
+      LEFT JOIN work_items i ON i.id = (
+        SELECT id FROM work_items
+        WHERE thread_id = c.thread_id ${itemRecipe}
+        ORDER BY updated_at DESC, rowid
+        LIMIT 1
+      )
+      LEFT JOIN work_runs r ON r.id = (
+        SELECT id FROM work_runs
+        WHERE work_item_id = i.id
+        ORDER BY created_at DESC, rowid
+        LIMIT 1
+      )
+      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+    `,
+    params,
+    order: listOrder(database, source, component),
+  };
+}
+
+export function sortDirection(component) {
+  if (component.sort_dir === "asc" || component.sort_dir === "desc") return component.sort_dir;
+  return LIST_SORTS_DESC.includes(component.sort || "last_activity") ? "desc" : "asc";
+}
+
+/** Rows without a value sort last in either direction; ties fall back to newest activity. */
+function listOrder(database, source, component) {
+  const sort = component.sort || "last_activity";
+  const dir = sortDirection(component) === "asc" ? "ASC" : "DESC";
+  const byActivity = "c.last_activity_at DESC, c.thread_id";
+  const last = (expression) => `(${expression}) IS NULL, ${expression} ${dir}, ${byActivity}`;
+  const rank = (column, known) => `CASE COALESCE(${column}, 'none') ${known.map((status, index) => `WHEN ${sqlText(status)} THEN ${index}`).join(" ")} ELSE ${known.length} END`;
+  if (sort === "last_activity") return dir === "DESC" ? byActivity : `c.last_activity_at IS NULL, c.last_activity_at ASC, c.thread_id`;
+  if (sort === "last_run") return last("r.created_at");
+  if (sort === "title") return last("lower(COALESCE(NULLIF(c.display_name, ''), c.thread_id))");
+  if (sort === "source") return last("c.source");
+  if (sort === "item_status") return `${rank("i.status", LIST_ITEM_STATUSES)} ${dir}, ${byActivity}`;
+  if (["uncached_input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens"].includes(sort)) return last(`r.${sort}`);
+  const key = sort.startsWith("attr:") ? sort.slice(5) : "";
+  if (!source || !ATTRIBUTE_KEY.test(key)) return byActivity;
+  const value = `json_extract(c.attributes_json, '$.${key}')`;
+  const field = declaredFields(database, source).find((item) => item?.key === key) ?? {};
+  if (field.type === "number") {
+    return last(`CASE WHEN ${numericShape(value)} THEN CAST(${value} AS REAL) END`);
+  }
+  if (field.type === "date") {
+    return last(`CASE WHEN ${value} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' THEN ${value} END`);
+  }
+  if (field.type === "datetime") {
+    return last(`CASE WHEN ${value} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*Z' THEN substr(${value}, 1, 19) END`);
+  }
+  if (field.type === "enum" && Array.isArray(field.options) && field.options.length) {
+    const cases = field.options.flatMap((option, index) => {
+      if (!option || typeof option.value !== "string") return [];
+      const names = [option.value, typeof option.label === "string" && option.label ? option.label : null].filter(Boolean);
+      return names.map((name) => `WHEN ${sqlText(name)} THEN ${index}`);
+    });
+    const position = `CASE ${value} ${cases.join(" ")} ELSE ${field.options.length} END`;
+    return `(${value}) IS NULL, ${position} ${dir}, ${value} ${dir}, ${byActivity}`;
+  }
+  return last(`lower(${value})`);
+}
+
+function sqlText(value) {
+  return `'${String(value).replace(/'/g, "''")}'`;
+}
+
+function numericShape(value) {
+  return `((${value} GLOB '[0-9]*' OR ${value} GLOB '-[0-9]*') AND ${value} NOT GLOB '*[^0-9.-]*' AND ${value} NOT GLOB '*.*.*' AND ${value} NOT GLOB '?*-*')`;
+}
+
+function declaredFields(database, source) {
+  if (!database || !source) return [];
+  const row = database.prepare(`SELECT fields_json FROM source_names WHERE source = ?`).get(source);
+  try {
+    const parsed = JSON.parse(row?.fields_json ?? "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function listRow(row) {
+  return {
+    key: row.thread_id,
+    target: "thread",
+    record_id: row.thread_id,
+    label: row.display_name || row.thread_id,
+    source: row.source ?? "",
+    last_activity_at: row.last_activity_at ?? null,
+    unreplied: row.is_unreplied === 1,
+    item_status: row.item_status ?? null,
+    run_id: row.run_id ?? null,
+    run_status: row.run_status ?? null,
+    run_at: row.run_at ?? null,
+    attributes: attributesOf(row.attributes_json),
+    result_summary: row.result_summary ?? null,
+    uncached_input_tokens: row.uncached_input_tokens ?? null,
+    cache_read_tokens: row.cache_read_tokens ?? null,
+    cache_write_tokens: row.cache_write_tokens ?? null,
+    output_tokens: row.output_tokens ?? null,
+  };
 }
 
 function queryComponent(database, component, filter, now, listView) {
@@ -250,7 +399,7 @@ function queryComponent(database, component, filter, now, listView) {
   const note = selected.notes.join(" ");
   if (component.presentation === "number") {
     const measured = measureValue(component.measure, selected.rows);
-    return finish(component, measured.style, measured.value, note);
+    return finish(component, measured.style, measured.value, note, measured.unit);
   }
   if (component.list_records) {
     const measured = measureValue(component.measure, selected.rows);
@@ -265,6 +414,7 @@ function queryComponent(database, component, filter, now, listView) {
       })),
     };
   }
+  const measures = chartMeasures(component);
   if (component.grain && component.split) {
     const groups = capGroups(groupRows(selected.rows, component.split), component.measure);
     const buckets = enumerateBuckets(selected.range, component.grain);
@@ -280,24 +430,31 @@ function queryComponent(database, component, filter, now, listView) {
     };
   }
   if (component.grain) {
-    const buckets = enumerateBuckets(selected.range, component.grain).map((bucket) => {
+    const buckets = enumerateBuckets(selected.range, component.grain);
+    if (measures.length > 1) {
+      return comparedChart(component, note, buckets, (bucket) => selected.rows.filter((row) => inBucket(row, bucket)), measures);
+    }
+    const drawn = buckets.map((bucket) => {
       const measured = measureValue(component.measure, selected.rows.filter((row) => inBucket(row, bucket)));
-      return { key: bucket.key, label: bucket.label, value: measured.value, style: measured.style };
+      return { key: bucket.key, label: bucket.label, value: measured.value, style: measured.style, ...(measured.unit ? { unit: measured.unit } : {}) };
     });
     if (component.presentation === "line") {
       return {
         presentation: "line",
         style: "value",
         note: note || undefined,
-        series: [{ key: "all", label: component.title, points: buckets }],
+        series: [{ key: "all", label: component.title, points: drawn }],
       };
     }
-    return { presentation: "bar", style: "value", note: note || undefined, buckets };
+    return { presentation: "bar", style: "value", note: note || undefined, buckets: drawn };
   }
   const groups = capGroups(groupRows(selected.rows, component.split), component.measure, groupLimit(component));
+  if (measures.length > 1) {
+    return comparedChart(component, note, groups, (group) => group.records, measures);
+  }
   const buckets = groups.map((group) => {
     const measured = measureValue(component.measure, group.records);
-    return { key: group.key, label: group.label, value: measured.value, style: measured.style };
+    return { key: group.key, label: group.label, value: measured.value, style: measured.style, ...(measured.unit ? { unit: measured.unit } : {}) };
   });
   if (component.presentation === "table") {
     return { presentation: "table", style: "value", note: note || undefined, rows: buckets };
@@ -308,6 +465,8 @@ function queryComponent(database, component, filter, now, listView) {
 function locate(database, component, filter, key, seriesKey, now) {
   if (component.presentation === "list") return [];
   const selected = selectCohort(database, component, filter, now);
+  const measures = chartMeasures(component);
+  const measure = measures.includes(seriesKey) ? seriesKey : component.measure;
   if (component.presentation === "number") return measureValue(component.measure, selected.rows).records;
   if (component.list_records) {
     const measured = measureValue(component.measure, selected.rows);
@@ -322,10 +481,64 @@ function locate(database, component, filter, key, seriesKey, now) {
   if (component.grain) {
     const bucket = enumerateBuckets(selected.range, component.grain).find((item) => item.key === key);
     if (!bucket) return [];
-    return measureValue(component.measure, selected.rows.filter((row) => inBucket(row, bucket))).records;
+    return measureValue(measure, selected.rows.filter((row) => inBucket(row, bucket))).records;
   }
   const group = capGroups(groupRows(selected.rows, component.split), component.measure, groupLimit(component)).find((item) => item.key === key);
-  return group ? measureValue(component.measure, group.records).records : [];
+  return group ? measureValue(measure, group.records).records : [];
+}
+
+function scaleOf(measure) {
+  return SCALES.find((group) => group.includes(measure)) ?? [measure];
+}
+
+function chartMeasures(component) {
+  if (component.presentation !== "bar" && component.presentation !== "line") return [component.measure];
+  const allowed = scaleOf(component.measure);
+  const measures = [component.measure];
+  for (const measure of component.measures ?? []) {
+    if (allowed.includes(measure) && !measures.includes(measure)) measures.push(measure);
+  }
+  return measures;
+}
+
+function comparedChart(component, note, slots, rowsOf, measures) {
+  const measuredAt = (measure, slot) => measureValue(measure, rowsOf(slot));
+  if (component.presentation === "line") {
+    return {
+      presentation: "line",
+      style: "value",
+      note: note || undefined,
+      series: measures.map((measure) => ({
+        key: measure,
+        label: measure,
+        points: slots.map((slot) => point(measure, rowsOf(slot), slot)),
+      })),
+    };
+  }
+  return {
+    presentation: "bar",
+    style: "value",
+    note: note || undefined,
+    buckets: slots.map((slot) => ({
+      key: slot.key,
+      label: slot.label,
+      series: measures.map((measure) => {
+        const measured = measuredAt(measure, slot);
+        return {
+          key: measure,
+          label: measure,
+          value: measured.value,
+          style: measured.style,
+          ...(measured.unit ? { unit: measured.unit } : {}),
+        };
+      }),
+    })),
+  };
+}
+
+function comparedMeasures(component) {
+  const extra = chartMeasures(component).filter((measure) => measure !== component.measure);
+  return extra.length ? { measures: extra } : {};
 }
 
 function groupLimit(component) {
@@ -335,10 +548,14 @@ function groupLimit(component) {
 function selectCohort(database, component, filter, now) {
   const range = resolveRange(filter, now);
   const notes = [];
-  if (component.measure === "failed_count") notes.push(FAILED_NOTE);
+  if (chartMeasures(component).includes("failed_count")) notes.push(FAILED_NOTE);
   if (component.measure === "unreplied_count") notes.push("不按时间筛选");
   if (filter.recipe_id && component.dataset !== "work_runs") notes.push("链路筛选不作用在这个组件上");
-  const rows = loadRows(database, component.dataset).filter((row) => {
+  const rows = loadRows(database, component.dataset, {
+    ...(component.measure === "unreplied_count" ? { unreplied: true } : { from: range.from, to: range.to }),
+    channel: filter.channel,
+    recipe_id: component.dataset === "work_runs" ? filter.recipe_id : undefined,
+  }).filter((row) => {
     if (component.measure !== "unreplied_count") {
       if (!(row.time >= range.from && row.time < range.to)) return false;
     }
@@ -351,37 +568,69 @@ function selectCohort(database, component, filter, now) {
   return { rows, range, notes };
 }
 
-function loadRows(database, dataset) {
+/** Narrows in SQL; selectCohort still applies the same tests to what comes back. */
+function loadRows(database, dataset, scope = {}) {
+  const where = [];
+  const params = [];
+  const narrow = (time, channel) => {
+    if (scope.from != null) {
+      where.push(`${time} >= ? AND ${time} < ?`);
+      params.push(scope.from, scope.to);
+    }
+    if (scope.channel) {
+      where.push(`${channel} = ?`);
+      params.push(scope.channel);
+    }
+  };
+  const clause = () => (where.length ? `AND ${where.join(" AND ")}` : "");
   if (dataset === "work_runs") {
+    narrow("r.created_at", "c.source");
+    if (scope.recipe_id) {
+      where.push("r.recipe_id = ?");
+      params.push(scope.recipe_id);
+    }
     return database.prepare(`
-      SELECT r.id, r.recipe_id, r.executor_type, r.trigger_kind, r.status, r.created_at, c.source AS channel
+      SELECT r.id, r.recipe_id, r.executor_type, r.trigger_kind, r.status, r.created_at,
+             r.uncached_input_tokens, r.cache_read_tokens, r.cache_write_tokens, r.output_tokens,
+             c.source AS channel
       FROM work_runs r
       LEFT JOIN work_items i ON i.id = r.work_item_id
       LEFT JOIN conversations c ON c.thread_id = i.thread_id
-    `).all().map((row) => ({ ...row, time: row.created_at, channel: row.channel ?? "" }));
+      WHERE 1 = 1 ${clause()}
+    `).all(...params).map((row) => ({ ...row, time: row.created_at, channel: row.channel ?? "" }));
   }
   if (dataset === "conversations") {
+    narrow("first_inbound_at", "source");
+    if (scope.unreplied) where.push("is_unreplied = 1");
     return database.prepare(`
       SELECT thread_id, display_name, source, first_inbound_at, first_response_ms, is_unreplied
       FROM conversations
-    `).all().map((row) => ({
+      WHERE 1 = 1 ${clause()}
+    `).all(...params).map((row) => ({
       ...row,
       time: row.first_inbound_at,
       channel: row.source ?? "",
     }));
   }
+  narrow("m.occurred_at", "c.source");
   return database.prepare(`
     SELECT m.record_id, m.thread_id, m.occurred_at, m.direction, c.source AS channel
     FROM messages m
     LEFT JOIN conversations c ON c.thread_id = m.thread_id
-    WHERE m.record_class = 'utterance'
-  `).all().map((row) => ({ ...row, time: row.occurred_at, channel: row.channel ?? "" }));
+    WHERE m.record_class = 'utterance' ${clause()}
+  `).all(...params).map((row) => ({ ...row, time: row.occurred_at, channel: row.channel ?? "" }));
 }
 
 function measureValue(measure, rows) {
   if (measure === "run_count" || measure === "inbound_count" || measure === "unreplied_count") {
     return counted(rows);
   }
+  if (
+    measure === "uncached_input_tokens"
+    || measure === "cache_read_tokens"
+    || measure === "cache_write_tokens"
+    || measure === "output_tokens"
+  ) return sumTokens(rows, measure);
   if (measure === "failed_count") return counted(rows.filter((row) => row.status === "failed"));
   if (measure === "unanswered_count") {
     return counted(rows.filter((row) => row.first_response_ms == null));
@@ -399,6 +648,22 @@ function measureValue(measure, rows) {
 
 function counted(rows) {
   return { value: rows.length, style: rows.length === 0 ? "zero" : "value", records: rows };
+}
+
+function attributesOf(raw) {
+  if (!raw) return {};
+  try {
+    const value = JSON.parse(raw);
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+function sumTokens(rows, field) {
+  const present = rows.filter((row) => Number.isInteger(row[field]) && row[field] >= 0);
+  if (!present.length) return { value: null, style: "empty", records: [] };
+  return { value: present.reduce((sum, row) => sum + row[field], 0), style: "value", records: present };
 }
 
 function groupRows(rows, dimension) {
@@ -447,15 +712,22 @@ function byScore(left, right) {
 
 function point(measure, rows, bucket) {
   const measured = measureValue(measure, rows);
-  return { key: bucket.key, label: bucket.label, value: measured.value, style: measured.style };
+  return {
+    key: bucket.key,
+    label: bucket.label,
+    value: measured.value,
+    style: measured.style,
+    ...(measured.unit ? { unit: measured.unit } : {}),
+  };
 }
 
-function finish(component, style, value, note) {
+function finish(component, style, value, note, unit) {
   return {
     presentation: component.presentation,
     style,
     value,
     ...(note ? { note } : {}),
+    ...(unit ? { unit } : {}),
   };
 }
 
@@ -575,13 +847,33 @@ function validateComponent(component, seen) {
       throw new BoardError("分页列表只能列会话和它的编排状态");
     }
     if (component.split || component.grain || component.list_records) throw new BoardError("分页列表不能拆分或分桶");
-    if (component.sort && !LIST_SORTS.includes(component.sort)) throw new BoardError("分页列表的排序不存在");
+    if (component.sort && !LIST_SORTS.includes(component.sort) && !/^attr:[a-z][a-z0-9_]{0,31}$/.test(component.sort)) {
+      throw new BoardError("分页列表的排序不存在");
+    }
+    if (component.sort_dir != null && component.sort_dir !== "asc" && component.sort_dir !== "desc") {
+      throw new BoardError("分页列表的排序方向只能是升序或降序");
+    }
     if (component.source != null && typeof component.source !== "string") throw new BoardError("分页列表的渠道不合法");
+    checkColumns(component.columns);
+    if (component.page_size != null && !LIST_PAGE_SIZES.includes(component.page_size)) {
+      throw new BoardError("分页列表的每页条数只能是 10、20、50 或 100");
+    }
+    if (component.base_columns != null) {
+      if (!Array.isArray(component.base_columns) || component.base_columns.some((key) => !LIST_BASE_COLUMNS.includes(key))) {
+        throw new BoardError("分页列表的列不合法");
+      }
+    }
     checkStatuses(component.item_statuses, LIST_ITEM_STATUSES, "编排状态");
     checkStatuses(component.run_statuses, LIST_RUN_STATUSES, "最近运行状态");
+    checkAttributeFilters(component.attribute_filters);
+    checkColumnWidths(component.column_widths);
+    if (component.frozen_columns != null && !(Number.isInteger(component.frozen_columns) && component.frozen_columns >= 0 && component.frozen_columns <= LIST_FROZEN_MAX)) {
+      throw new BoardError("分页列表的冻结列数不合法");
+    }
     return;
   }
   if (!MEASURES[component.dataset]?.includes(component.measure)) throw new BoardError("指标不属于这个数据集");
+  checkMeasures(component);
   if (component.split && !DIMENSIONS[component.dataset]?.includes(component.split)) throw new BoardError("拆分维度不存在");
   if (component.list_records && component.presentation !== "table") throw new BoardError("只有表可以列出记录");
   if (component.list_records && component.split) throw new BoardError("列出记录时不能再拆分");
@@ -602,6 +894,40 @@ function validateComponent(component, seen) {
   }
 }
 
+function checkMeasures(component) {
+  if (component.measures == null) return;
+  if (!Array.isArray(component.measures)) throw new BoardError("对比的指标不合法");
+  if (component.presentation !== "bar" && component.presentation !== "line") {
+    if (component.measures.length > 0) throw new BoardError("只有柱状图和折线图可以对比多个指标");
+    return;
+  }
+  const allowed = scaleOf(component.measure);
+  const seen = new Set();
+  for (const measure of component.measures) {
+    if (measure === component.measure) continue;
+    if (typeof measure !== "string" || !allowed.includes(measure) || seen.has(measure)) {
+      throw new BoardError("对比的指标不在同一类");
+    }
+    seen.add(measure);
+  }
+  if (seen.size > 3) throw new BoardError("一张图最多对比 4 个指标");
+  if (component.presentation === "line" && component.split && seen.size > 0) {
+    throw new BoardError("对比多个指标时折线不能再拆分");
+  }
+}
+
+function checkColumns(value) {
+  if (value == null) return;
+  if (!Array.isArray(value) || value.length > 8) throw new BoardError("分页列表的字段不合法");
+  const seen = new Set();
+  for (const key of value) {
+    if (typeof key !== "string" || !ATTRIBUTE_KEY.test(key) || seen.has(key)) {
+      throw new BoardError("分页列表的字段不合法");
+    }
+    seen.add(key);
+  }
+}
+
 function checkStatuses(value, known, label) {
   if (value == null) return;
   if (!Array.isArray(value) || value.some((status) => !known.includes(status))) {
@@ -613,6 +939,220 @@ function pickStatuses(value, known) {
   return known.filter((status) => value?.includes(status));
 }
 
+function numberBound(value) {
+  const text = typeof value === "number" && Number.isFinite(value) ? String(value) : typeof value === "string" ? value.trim() : "";
+  return NUMBER_VALUE.test(text) ? text : "";
+}
+
+function checkAttributeFilters(value) {
+  if (value == null) return;
+  if (typeof value !== "object" || Array.isArray(value)) throw new BoardError("分页列表的字段筛选不合法");
+  const entries = Object.entries(value);
+  if (entries.length > 8) throw new BoardError("分页列表的字段筛选不合法");
+  for (const [key, filter] of entries) {
+    if (!ATTRIBUTE_KEY.test(key) || !filter || typeof filter !== "object" || Array.isArray(filter)) {
+      throw new BoardError("分页列表的字段筛选不合法");
+    }
+    const names = Object.keys(filter);
+    if (!names.length || names.some((name) => !["contains", "any_of", "from", "to", "min", "max", "within", "empty"].includes(name))) {
+      throw new BoardError("分页列表的字段筛选不合法");
+    }
+    const present = (name) => filter[name] != null && filter[name] !== "";
+    const modes = [
+      present("contains"),
+      filter.any_of != null,
+      present("from") || present("to"),
+      present("min") || present("max"),
+      present("within"),
+      filter.empty != null,
+    ].filter(Boolean).length;
+    if (modes !== 1) throw new BoardError("分页列表的字段筛选不合法");
+    if (filter.empty != null && typeof filter.empty !== "boolean") throw new BoardError("分页列表的字段筛选不合法");
+    if (present("within") && !ATTRIBUTE_WITHIN.includes(filter.within)) throw new BoardError("分页列表的字段筛选不合法");
+    if (present("contains") && (typeof filter.contains !== "string" || !filter.contains.trim() || filter.contains.trim().length > 100)) {
+      throw new BoardError("分页列表的字段筛选不合法");
+    }
+    if (filter.any_of != null) {
+      const choices = filter.any_of;
+      if (!Array.isArray(choices) || !choices.length || choices.length > 50 || choices.some((item) => typeof item !== "string" || !item.trim() || item.trim().length > 200)) {
+        throw new BoardError("分页列表的字段筛选不合法");
+      }
+    }
+    if (present("from") || present("to")) {
+      const edges = ["from", "to"].filter(present).map((name) => filter[name]);
+      if (edges.some((edge) => typeof edge !== "string" || (!DATE_VALUE.test(edge) && !DATETIME_VALUE.test(edge)))) {
+        throw new BoardError("分页列表的字段筛选不合法");
+      }
+      if (edges.length === 2 && DATE_VALUE.test(edges[0]) !== DATE_VALUE.test(edges[1])) {
+        throw new BoardError("分页列表的字段筛选不合法");
+      }
+    }
+    if ((present("min") || present("max")) && ["min", "max"].some((name) => present(name) && !numberBound(filter[name]))) {
+      throw new BoardError("分页列表的字段筛选不合法");
+    }
+  }
+}
+
+/** Widths are keyed by "title", a base column, or "attr:<key>" so a field named like a base column stays apart. */
+function columnWidthKey(key) {
+  return key === "title" || LIST_BASE_COLUMNS.includes(key) || (key.startsWith("attr:") && ATTRIBUTE_KEY.test(key.slice(5)));
+}
+
+function checkColumnWidths(value) {
+  if (value == null) return;
+  if (typeof value !== "object" || Array.isArray(value)) throw new BoardError("分页列表的列宽不合法");
+  const entries = Object.entries(value);
+  if (entries.length > 1 + LIST_BASE_COLUMNS.length + 8) throw new BoardError("分页列表的列宽不合法");
+  for (const [key, width] of entries) {
+    if (!columnWidthKey(key) || !Number.isInteger(width) || width < COLUMN_WIDTH_MIN || width > COLUMN_WIDTH_MAX) {
+      throw new BoardError("分页列表的列宽不合法");
+    }
+  }
+}
+
+function keptColumnWidths(component) {
+  const base = Array.isArray(component.base_columns) ? component.base_columns : LIST_BASE_COLUMNS;
+  const attributes = component.columns || [];
+  const kept = {};
+  for (const [key, width] of Object.entries(component.column_widths || {})) {
+    const shown = key === "title" || base.includes(key) || (key.startsWith("attr:") && attributes.includes(key.slice(5)));
+    if (shown) kept[key] = width;
+  }
+  return Object.keys(kept).length ? { column_widths: kept } : {};
+}
+
+/** A field sort only lasts while that field is still a column. */
+function keptSort(component) {
+  const wanted = component.sort || "last_activity";
+  const shown = !wanted.startsWith("attr:") || (component.columns || []).includes(wanted.slice(5));
+  const sort = shown ? wanted : "last_activity";
+  const kept = { sort };
+  const dir = shown ? sortDirection(component) : "desc";
+  if (dir !== sortDirection({ sort })) kept.sort_dir = dir;
+  return kept;
+}
+
+function keptAttributeFilters(component) {
+  const columns = new Set(component.columns || []);
+  const kept = {};
+  for (const [key, filter] of Object.entries(component.attribute_filters || {})) {
+    if (!columns.has(key)) continue;
+    if (typeof filter.empty === "boolean") {
+      kept[key] = { empty: filter.empty };
+    } else if (ATTRIBUTE_WITHIN.includes(filter.within)) {
+      kept[key] = { within: filter.within };
+    } else if (typeof filter.contains === "string" && filter.contains.trim()) {
+      kept[key] = { contains: filter.contains.trim().slice(0, 100) };
+    } else if (Array.isArray(filter.any_of)) {
+      const choices = [...new Set(filter.any_of.map((item) => item.trim()))].filter(Boolean).slice(0, 50);
+      if (choices.length) kept[key] = { any_of: choices };
+    } else if (filter.from || filter.to) {
+      const next = {};
+      if (typeof filter.from === "string" && filter.from) next.from = filter.from;
+      if (typeof filter.to === "string" && filter.to) next.to = filter.to;
+      if (next.from || next.to) kept[key] = next;
+    } else if (filter.min != null || filter.max != null) {
+      const next = {};
+      if (numberBound(filter.min)) next.min = numberBound(filter.min);
+      if (numberBound(filter.max)) next.max = numberBound(filter.max);
+      if (next.min || next.max) kept[key] = next;
+    }
+  }
+  return Object.keys(kept).length ? { attribute_filters: kept } : {};
+}
+
+function expandEnumChoices(database, source, filters) {
+  if (!database || !filters) return filters;
+  const fields = declaredFields(database, source);
+  const expanded = {};
+  for (const [key, filter] of Object.entries(filters)) {
+    const declared = fields.find((field) => field?.key === key && field.type === "enum" && Array.isArray(field.options));
+    if (!filter.any_of || !declared) {
+      expanded[key] = filter;
+      continue;
+    }
+    const values = new Set(filter.any_of);
+    for (const option of declared.options) {
+      if (!option || typeof option.value !== "string" || typeof option.label !== "string" || !option.label) continue;
+      if (values.has(option.value)) values.add(option.label);
+      if (values.has(option.label)) values.add(option.value);
+    }
+    expanded[key] = { any_of: [...values] };
+  }
+  return expanded;
+}
+
+function withinDays(within, timezone, now) {
+  const parts = zonedParts(now, timezone);
+  const today = { year: Number(parts.year), month: Number(parts.month), day: Number(parts.day) };
+  const shift = (delta) => addDays(today.year, today.month, today.day, delta);
+  const monthStart = { year: today.year, month: today.month, day: 1 };
+  const nextMonth = addGrain(monthStart, "month");
+  if (within === "today") return [today, shift(1)];
+  if (within === "yesterday") return [shift(-1), today];
+  if (within === "this_week") {
+    const start = bucketStart(parts, "week");
+    return [start, addDays(start.year, start.month, start.day, 7)];
+  }
+  if (within === "last_7_days") return [shift(-6), shift(1)];
+  if (within === "last_30_days") return [shift(-29), shift(1)];
+  if (within === "this_month") return [monthStart, nextMonth];
+  const lastMonthEnd = addDays(today.year, today.month, 1, -1);
+  return [{ year: lastMonthEnd.year, month: lastMonthEnd.month, day: 1 }, monthStart];
+}
+
+function applyAttributeFilters(where, params, filters, timezone = "UTC", now = new Date()) {
+  for (const [key, filter] of Object.entries(filters || {})) {
+    if (!ATTRIBUTE_KEY.test(key)) continue;
+    const value = `json_extract(c.attributes_json, '$.${key}')`;
+    if (typeof filter.empty === "boolean") {
+      where.push(filter.empty ? `(${value} IS NULL OR trim(${value}) = '')` : `(${value} IS NOT NULL AND trim(${value}) <> '')`);
+    } else if (filter.within) {
+      const [start, end] = withinDays(filter.within, timezone, now);
+      where.push(`((${value} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND ${value} >= ? AND ${value} < ?)` +
+        ` OR (${value} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*Z'` +
+        ` AND substr(${value}, 1, 19) >= ? AND substr(${value}, 1, 19) < ?))`);
+      params.push(
+        isoDate(start),
+        isoDate(end),
+        utcFromZoned(start.year, start.month, start.day, timezone).slice(0, 19),
+        utcFromZoned(end.year, end.month, end.day, timezone).slice(0, 19),
+      );
+    } else if (filter.any_of) {
+      where.push(`${value} IN (${filter.any_of.map(() => "?").join(", ")})`);
+      params.push(...filter.any_of);
+    } else if (filter.contains) {
+      where.push(`instr(lower(COALESCE(${value}, '')), lower(?)) > 0`);
+      params.push(filter.contains);
+    } else if (filter.from || filter.to) {
+      const sample = filter.from || filter.to;
+      const dated = DATE_VALUE.test(sample);
+      where.push(dated
+        ? `${value} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`
+        : `${value} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*Z'`);
+      const compared = dated ? value : `substr(${value}, 1, 19)`;
+      if (filter.from) {
+        where.push(`${compared} >= ?`);
+        params.push(dated ? filter.from : filter.from.slice(0, 19));
+      }
+      if (filter.to) {
+        where.push(`${compared} <= ?`);
+        params.push(dated ? filter.to : filter.to.slice(0, 19));
+      }
+    } else if (filter.min != null || filter.max != null) {
+      where.push(numericShape(value));
+      if (filter.min != null) {
+        where.push(`CAST(${value} AS REAL) >= ?`);
+        params.push(Number(filter.min));
+      }
+      if (filter.max != null) {
+        where.push(`CAST(${value} AS REAL) <= ?`);
+        params.push(Number(filter.max));
+      }
+    }
+  }
+}
+
 function normalizeComponent(component) {
   return {
     id: component.id,
@@ -622,15 +1162,24 @@ function normalizeComponent(component) {
     presentation: component.presentation,
     ...(component.split ? { split: component.split } : {}),
     ...(component.grain ? { grain: component.grain } : {}),
+    ...comparedMeasures(component),
     ...(component.list_records ? { list_records: true } : {}),
     ...(component.presentation === "list"
       ? {
-          sort: component.sort || "last_activity",
+          ...keptSort(component),
           ...(component.source ? { source: component.source } : {}),
+          ...(component.columns?.length ? { columns: component.columns } : {}),
+          ...(component.page_size && component.page_size !== LIST_PAGE ? { page_size: component.page_size } : {}),
+          ...(Array.isArray(component.base_columns)
+            ? { base_columns: LIST_BASE_COLUMNS.filter((key) => component.base_columns.includes(key)) }
+            : {}),
           ...(component.in_range ? { in_range: true } : {}),
           ...(component.item_statuses?.length ? { item_statuses: pickStatuses(component.item_statuses, LIST_ITEM_STATUSES) } : {}),
           ...(component.run_statuses?.length ? { run_statuses: pickStatuses(component.run_statuses, LIST_RUN_STATUSES) } : {}),
           ...(component.unreplied_only ? { unreplied_only: true } : {}),
+          ...keptAttributeFilters(component),
+          ...keptColumnWidths(component),
+          ...(component.frozen_columns > 0 ? { frozen_columns: component.frozen_columns } : {}),
         }
       : {}),
   };

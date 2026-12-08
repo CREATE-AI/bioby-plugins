@@ -15,6 +15,8 @@ export interface ProjectCursor {
   stage: "orders" | "live";
   fp: Record<string, string>;
   infoFp?: string;
+  /** 上次写进会话的项目字段。和正文分开记，只改字段时也要改写项目卡片。 */
+  attrFp?: string;
   status?: string;
   /** 旧游标里的日志位置。项目日志不再同步，只为读旧游标留着。 */
   logAfter?: string | null;
@@ -184,9 +186,16 @@ function infoSteps(project: ProjectInfoDoc, cursor: ProjectCursor, now: string):
   const steps: StepDraft[] = [];
   const text = projectInfoText(project);
   const fp = shortHash(text);
+  const face = projectFace(project);
+  const faceFp = shortHash(JSON.stringify(face ?? {}));
   const created = project.createdTime || project.updatedTime || now;
+  const attributes = face ?? (cursor.attrFp && cursor.attrFp !== faceFp ? {} : undefined);
+  const faceChanged = cursor.attrFp !== faceFp && Boolean(cursor.fp.context);
   if (!cursor.infoFp) {
-    steps.push({ suffix: "context", at: created, kind: "context", actor: "assistant", speaker: "项目", text });
+    steps.push({
+      suffix: "context", at: created, kind: "context", actor: "assistant", speaker: "项目", text,
+      ...(attributes ? { attributes } : {}),
+    });
   } else if (cursor.infoFp !== fp) {
     const at = project.updatedTime || now;
     steps.push({
@@ -198,7 +207,21 @@ function infoSteps(project: ProjectInfoDoc, cursor: ProjectCursor, now: string):
       text: `项目信息有更新\n${text}`,
     });
   }
+  if (faceChanged) {
+    steps.push({
+      suffix: "context",
+      at: project.updatedTime || created,
+      kind: "context",
+      actor: "assistant",
+      speaker: "项目",
+      text,
+      force: true,
+      revise: true,
+      ...(attributes ? { attributes } : {}),
+    });
+  }
   cursor.infoFp = fp;
+  cursor.attrFp = faceFp;
   const status = project.status || "IN_PROGRESS";
   if (cursor.status !== status) {
     const at = cursor.status ? (project.updatedTime || now) : (project.updatedTime || created);
@@ -314,11 +337,12 @@ function emit(
   steps: StepDraft[],
 ): IngestRecord[] {
   for (const step of withOffsets(steps)) {
+    const face = step.attributes ? `\n${JSON.stringify(step.attributes)}` : "";
     const hash = shortHash(
-      step.tombstone ? `tombstone:${step.suffix}` : `${label}\n${step.actor}\n${step.speaker}\n${step.text}`,
+      step.tombstone ? `tombstone:${step.suffix}` : `${label}\n${step.actor}\n${step.speaker}\n${step.text}${face}`,
     );
     const previous = cursor.fp[step.suffix];
-    if (!step.tombstone && previous === hash) {
+    if (!step.tombstone && !step.force && previous === hash) {
       continue;
     }
     if (step.tombstone && !previous) {
@@ -329,7 +353,7 @@ function emit(
       label,
       step,
       occurredAt: step.occurredAt,
-      operation: step.tombstone ? "tombstone" : previous ? "revise" : "create",
+      operation: step.tombstone ? "tombstone" : step.revise || step.force || previous ? "revise" : "create",
       source: PROJECT_SOURCE,
       unitKind: PROJECT_UNIT_KIND,
     }));
@@ -344,6 +368,37 @@ function emit(
 
 export function projectLabel(project: { id: string; name?: string }): string {
   return taggedThreadName("项目", project.name?.trim() || project.id);
+}
+
+/** 项目会话上的四项。没有值的项不放进去。 */
+export function projectFace(project: ProjectInfoDoc): Record<string, string> | undefined {
+  const face: Record<string, string> = {};
+  const name = project.name?.trim();
+  if (name) face.project_name = name;
+  const level = project.level?.trim();
+  if (level) face.project_level = level;
+  const response = responseLevelLabel(project.responseLevels);
+  if (response) face.response_level = response;
+  face.project_status = project.status?.trim() || "IN_PROGRESS";
+  return face;
+}
+
+const RESPONSE_LEVELS = ["EXTREME_HIGH", "HIGH", "MEDIUM", "LOW"] as const;
+const RESPONSE_LABEL: Record<string, string> = {
+  EXTREME_HIGH: "极高响应",
+  HIGH: "高响应",
+  MEDIUM: "中响应",
+  LOW: "低响应",
+};
+
+function responseLevelLabel(levels: string[] | undefined): string {
+  const unique = [...new Set((levels ?? []).map((item) => item.trim()).filter(Boolean))];
+  unique.sort((left, right) => {
+    const leftAt = RESPONSE_LEVELS.indexOf(left as typeof RESPONSE_LEVELS[number]);
+    const rightAt = RESPONSE_LEVELS.indexOf(right as typeof RESPONSE_LEVELS[number]);
+    return (leftAt < 0 ? RESPONSE_LEVELS.length : leftAt) - (rightAt < 0 ? RESPONSE_LEVELS.length : rightAt);
+  });
+  return unique.map((item) => RESPONSE_LABEL[item] ?? item).join("、");
 }
 
 export function projectStatusLabel(status: string | undefined): string {

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { openBoards } from "../src/boards.mjs";
 import { builtinBoards } from "../src/boards.mjs";
-import { BoardError, queryBoard, queryDetail, queryList, recipeSummary } from "../src/query.mjs";
+import { attributeFields, attributeValues, BoardError, queryBoard, queryDetail, queryList, recipeSummary, validateBoard } from "../src/query.mjs";
 import { openStore } from "../src/store.mjs";
 
 const now = new Date("2026-12-03T12:00:00.000Z");
@@ -16,7 +16,15 @@ test("failure rate excludes running runs and daily bars stay dense", () => {
     store.apply(run("r1", "failed", "2026-12-01T00:00:00.000Z", "1"));
     store.apply(run("r2", "running", "2026-12-01T01:00:00.000Z", "2"));
     store.apply(run("r3", "completed", "2026-12-02T02:00:00.000Z", "3"));
-    const board = automationDraft();
+    const draft = automationDraft();
+    const board = {
+      ...draft,
+      components: [
+        ...draft.components,
+        { id: "daily_failed", title: "每日已失败", dataset: "work_runs", measure: "failed_count", presentation: "bar", grain: "day" },
+      ],
+      layout: [...draft.layout, { component_id: "daily_failed", x: 0, y: 11, w: 6, h: 4 }],
+    };
     const result = queryBoard(store.database, board, now);
     const rate = component(result, "rate");
     const daily = component(result, "daily_runs");
@@ -87,7 +95,7 @@ test("rejects a pie of failure rate, keeps boards outside the analytics file, an
       ],
       layout: [
         ...builtinBoards().automation.layout,
-        { component_id: "pie", x: 0, y: 10, w: 4, h: 4 },
+        { component_id: "pie", x: 0, y: 11, w: 4, h: 4 },
       ],
     }), (error) => error instanceof BoardError);
     for (let index = 0; index < 9; index += 1) {
@@ -239,6 +247,314 @@ test("the orchestration list pages conversations with their latest work item and
   }
 });
 
+test("saved attribute filters compare each shown field by its declared shape", () => {
+  const { store, root } = tempStore();
+  try {
+    const talk = (id, attributes) => store.apply({
+      seq: id,
+      kind: "conversation",
+      op: "upsert",
+      record_id: `shop:${id}`,
+      at: "2026-12-01T00:00:00.000Z",
+      record: { display_name: id, source: "shop", last_activity_at: "2026-12-01T00:00:00.000Z", attributes },
+    });
+    talk("1", { stage: "OPEN", due_on: "2026-11-02", budget: "10", posted_at: "2026-11-01T08:00:00.500Z", note: "alpha" });
+    talk("2", { stage: "CLOSED", due_on: "2026-12-01", budget: "99", posted_at: "2026-12-01T00:00:00Z", note: "beta", owner: "Ada" });
+    talk("3", { stage: "OPEN", due_on: "not-a-date", budget: "n/a", posted_at: "soon", note: "alphabet" });
+    talk("4", { stage: "营业", due_on: "2026-12-02", budget: "1", posted_at: "2026-12-02T00:00:00Z", note: "gamma", owner: "  " });
+    store.rememberSources([{
+      source: "shop",
+      label: "店铺",
+      conversation_fields: [
+        {
+          key: "stage",
+          label: "阶段",
+          type: "enum",
+          options: [{ value: "OPEN", label: "营业" }, { value: "CLOSED", label: "停业" }],
+        },
+        { key: "budget", label: "预算", type: "number" },
+        { key: "due_on", label: "截止", type: "date" },
+      ],
+    }]);
+    const list = (filters) => ({
+      id: "list",
+      dataset: "conversations",
+      measure: "orchestration",
+      presentation: "list",
+      source: "shop",
+      columns: ["stage", "due_on", "budget", "posted_at", "note", "owner"],
+      ...(filters ? { attribute_filters: filters } : {}),
+    });
+    const board = (component) => ({
+      id: "shop",
+      title: "店铺",
+      builtin: false,
+      filter: { range: { kind: "relative", preset: "last_7_days" }, timezone: "UTC" },
+      components: [component],
+      layout: [{ component_id: "list", x: 0, y: 0, w: 12, h: 4 }],
+    });
+    const keys = (filters) => component(queryBoard(store.database, board(list(filters)), now), "list").rows.map((row) => row.key);
+    assert.deepEqual(keys({ stage: { any_of: ["OPEN"] } }), ["shop:1", "shop:3", "shop:4"]);
+    assert.deepEqual(keys({ due_on: { from: "2026-11-01", to: "2026-11-30" } }), ["shop:1"]);
+    assert.deepEqual(keys({ budget: { min: "50" } }), ["shop:2"]);
+    assert.deepEqual(keys({ posted_at: { from: "2026-11-01T08:00:00Z", to: "2026-11-01T08:00:00Z" } }), ["shop:1"]);
+    assert.deepEqual(keys({ note: { contains: "alpha" } }), ["shop:1", "shop:3"]);
+    assert.deepEqual(keys({ note: { any_of: ["beta"] } }), ["shop:2"]);
+    assert.deepEqual(attributeValues(store.database, "shop", "note"), ["alpha", "alphabet", "beta", "gamma"]);
+    const hidden = validateBoard(board({ ...list({ note: { contains: "alpha" } }), columns: ["stage"] }));
+    assert.equal(hidden.components[0].attribute_filters, undefined);
+    const unscoped = validateBoard(board({ ...list({ stage: { any_of: ["OPEN"] } }), source: undefined }));
+    assert.equal(component(queryBoard(store.database, unscoped, now), "list").rows.length, 4);
+    const sorted = (sort, sortDir) => component(queryBoard(store.database, board({ ...list(), sort, ...(sortDir ? { sort_dir: sortDir } : {}) }), now), "list")
+      .rows.map((row) => row.key);
+    assert.deepEqual(sorted("attr:budget", "desc"), ["shop:2", "shop:1", "shop:4", "shop:3"]);
+    assert.deepEqual(sorted("attr:budget", "asc"), ["shop:4", "shop:1", "shop:2", "shop:3"]);
+    assert.deepEqual(sorted("attr:due_on"), ["shop:1", "shop:2", "shop:4", "shop:3"]);
+    assert.deepEqual(sorted("attr:stage"), ["shop:1", "shop:3", "shop:4", "shop:2"]);
+    assert.deepEqual(sorted("title", "desc"), ["shop:4", "shop:3", "shop:2", "shop:1"]);
+    const forgotten = validateBoard(board({ ...list(), columns: ["stage"], sort: "attr:budget", sort_dir: "asc" }));
+    assert.equal(forgotten.components[0].sort, "last_activity");
+    assert.equal(forgotten.components[0].sort_dir, undefined);
+    assert.equal(validateBoard(board({ ...list(), sort: "title" })).components[0].sort_dir, undefined);
+    assert.equal(validateBoard(board({ ...list(), sort: "title", sort_dir: "desc" })).components[0].sort_dir, "desc");
+    assert.throws(() => validateBoard(board({ ...list(), sort: "attr:Budget" })), BoardError);
+    assert.throws(() => validateBoard(board({ ...list(), sort_dir: "up" })), BoardError);
+    assert.throws(() => validateBoard(board(list({ stage: { any_of: ["OPEN"], contains: "x" } }))), BoardError);
+    assert.throws(() => validateBoard(board(list({ budget: { min: "ten" } }))), BoardError);
+
+    assert.deepEqual(keys({ owner: { empty: true } }), ["shop:1", "shop:3", "shop:4"]);
+    assert.deepEqual(keys({ owner: { empty: false } }), ["shop:2"]);
+    assert.deepEqual(keys({ due_on: { within: "this_month" } }), ["shop:2", "shop:4"]);
+    assert.deepEqual(keys({ due_on: { within: "last_month" } }), ["shop:1"]);
+    assert.deepEqual(keys({ posted_at: { within: "yesterday" } }), ["shop:4"]);
+    assert.deepEqual(keys({ posted_at: { within: "this_week" } }), ["shop:2", "shop:4"]);
+    assert.deepEqual(keys({ posted_at: { within: "today" } }), []);
+    const kept = validateBoard(board(list({ owner: { empty: false }, due_on: { within: "last_7_days" } }))).components[0];
+    assert.deepEqual(kept.attribute_filters, { owner: { empty: false }, due_on: { within: "last_7_days" } });
+    assert.throws(() => validateBoard(board(list({ due_on: { within: "next_year" } }))), BoardError);
+    assert.throws(() => validateBoard(board(list({ owner: { empty: "yes" } }))), BoardError);
+    assert.throws(() => validateBoard(board(list({ owner: { empty: true, contains: "x" } }))), BoardError);
+
+    const laidOut = validateBoard(board({
+      ...list(),
+      column_widths: { title: 300, "attr:budget": 120, "attr:gone": 90, result: 200 },
+      frozen_columns: 2,
+    })).components[0];
+    assert.deepEqual(laidOut.column_widths, { title: 300, "attr:budget": 120, result: 200 });
+    assert.equal(laidOut.frozen_columns, 2);
+    assert.equal(validateBoard(board({ ...list(), frozen_columns: 0 })).components[0].frozen_columns, undefined);
+    assert.throws(() => validateBoard(board({ ...list(), column_widths: { title: 30 } })), BoardError);
+    assert.throws(() => validateBoard(board({ ...list(), column_widths: { budget: 120 } })), BoardError);
+    assert.throws(() => validateBoard(board({ ...list(), frozen_columns: 9 })), BoardError);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("order attributes and reported run usage stay empty until present", () => {
+  const { store, root } = tempStore();
+  try {
+    store.apply({
+      seq: "1",
+      kind: "conversation",
+      op: "upsert",
+      record_id: "crm-delivery:1",
+      at: "2026-12-01T00:00:00.000Z",
+      record: {
+        display_name: "订单 1",
+        source: "crm-delivery",
+        last_activity_at: "2026-12-01T00:00:00.000Z",
+        attributes: {
+          delivery_status: "待发布",
+          collection_status: "回款中",
+          creator_name: "Ada",
+          creator_url: "https://example.test/ada",
+          selected_on: "2026-11-02",
+        },
+      },
+    });
+    store.apply({
+      seq: "2",
+      kind: "work_item",
+      op: "upsert",
+      record_id: "item-1",
+      at: "2026-12-01T01:00:00.000Z",
+      record: { thread_id: "crm-delivery:1", recipe_id: "recipe-1", status: "done", created_at: "2026-12-01T01:00:00.000Z", updated_at: "2026-12-01T01:00:00.000Z" },
+    });
+    store.apply({
+      seq: "3",
+      kind: "work_run",
+      op: "upsert",
+      record_id: "run-1",
+      at: "2026-12-01T01:02:00.000Z",
+      record: {
+        work_item_id: "item-1",
+        recipe_id: "recipe-1",
+        executor_type: "agent",
+        trigger_kind: "push",
+        status: "completed",
+        created_at: "2026-12-01T01:02:00.000Z",
+        updated_at: "2026-12-01T01:02:00.000Z",
+      },
+    });
+    store.apply({
+      seq: "4",
+      kind: "work_run",
+      op: "upsert",
+      record_id: "run-2",
+      at: "2026-12-01T02:00:00.000Z",
+      record: {
+        work_item_id: "item-1",
+        recipe_id: "recipe-1",
+        executor_type: "agent",
+        trigger_kind: "push",
+        status: "completed",
+        created_at: "2026-12-01T02:00:00.000Z",
+        updated_at: "2026-12-01T02:00:00.000Z",
+        result_summary: "已回复达人",
+        uncached_input_tokens: 100,
+        cache_read_tokens: 40,
+        cache_write_tokens: 0,
+        output_tokens: 10,
+      },
+    });
+    const board = {
+      id: "orders",
+      title: "订单",
+      builtin: false,
+      filter: { range: { kind: "relative", preset: "last_7_days" }, timezone: "UTC" },
+      components: [
+        { id: "list", dataset: "conversations", measure: "orchestration", presentation: "list", source: "crm-delivery" },
+        { id: "uncached", dataset: "work_runs", measure: "uncached_input_tokens", presentation: "number" },
+        { id: "read", dataset: "work_runs", measure: "cache_read_tokens", presentation: "number" },
+        { id: "out", dataset: "work_runs", measure: "output_tokens", presentation: "number" },
+      ],
+      layout: [
+        { component_id: "list", x: 0, y: 0, w: 12, h: 4 },
+        { component_id: "uncached", x: 0, y: 4, w: 4, h: 2 },
+        { component_id: "read", x: 4, y: 4, w: 4, h: 2 },
+        { component_id: "out", x: 8, y: 4, w: 4, h: 2 },
+      ],
+    };
+    const result = queryBoard(store.database, board, now);
+    const row = component(result, "list").rows[0];
+    assert.equal(row.attributes.delivery_status, "待发布");
+    assert.equal(row.attributes.creator_name, "Ada");
+    assert.equal(row.attributes.selected_on, "2026-11-02");
+    assert.equal(row.result_summary, "已回复达人");
+    assert.equal(row.uncached_input_tokens, 100);
+    assert.equal(row.cache_read_tokens, 40);
+    assert.equal(row.cache_write_tokens, 0);
+    assert.equal(row.output_tokens, 10);
+    assert.deepEqual(component(result, "list").fields.map((field) => field.key), [
+      "collection_status", "creator_name", "creator_url", "delivery_status", "selected_on",
+    ]);
+    assert.equal("label" in component(result, "list").fields[0], false);
+    const picked = validateBoard({
+      ...board,
+      components: [{ ...board.components[0], columns: ["creator_name", "selected_on"] }, ...board.components.slice(1)],
+    });
+    assert.deepEqual(picked.components[0].columns, ["creator_name", "selected_on"]);
+    assert.throws(() => validateBoard({
+      ...board,
+      components: [{ ...board.components[0], columns: ["Delivery"] }, ...board.components.slice(1)],
+    }), BoardError);
+    assert.deepEqual(attributeFields(store.database, "feishu"), []);
+    const trimmed = validateBoard({
+      ...board,
+      components: [{ ...board.components[0], base_columns: ["last_activity", "output_tokens"] }, ...board.components.slice(1)],
+    });
+    assert.deepEqual(trimmed.components[0].base_columns, ["output_tokens", "last_activity"]);
+    assert.deepEqual(validateBoard({
+      ...board,
+      components: [{ ...board.components[0], base_columns: [] }, ...board.components.slice(1)],
+    }).components[0].base_columns, []);
+    assert.throws(() => validateBoard({
+      ...board,
+      components: [{ ...board.components[0], base_columns: ["prompt"] }, ...board.components.slice(1)],
+    }), BoardError);
+    const small = { ...board, components: [{ ...board.components[0], page_size: 10 }, ...board.components.slice(1)] };
+    assert.equal(validateBoard(small).components[0].page_size, 10);
+    assert.equal(component(queryBoard(store.database, small, now), "list").limit, 10);
+    assert.throws(() => validateBoard({
+      ...board,
+      components: [{ ...board.components[0], page_size: 30 }, ...board.components.slice(1)],
+    }), BoardError);
+    assert.equal(component(result, "uncached").value, 100);
+    assert.equal(component(result, "read").value, 40);
+    assert.equal(component(result, "out").value, 10);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the store keeps one position per record and commits a page as a whole", () => {
+  const { store, root } = tempStore();
+  try {
+    store.applyBatch([run("r1", "running", "2026-12-01T00:00:00.000Z", "5")], {}, { next: "5" });
+    store.apply(run("r1", "failed", "2026-12-01T00:00:00.000Z", "4"));
+    store.apply(run("r1", "running", "2026-12-01T00:00:00.000Z", "5"));
+    assert.equal(store.database.prepare(`SELECT status FROM work_runs WHERE id = 'r1'`).get().status, "running");
+    store.apply(run("r1", "completed", "2026-12-01T00:00:00.000Z", "6"));
+    assert.equal(store.database.prepare(`SELECT status FROM work_runs WHERE id = 'r1'`).get().status, "completed");
+    assert.equal(store.database.prepare(`SELECT COUNT(*) AS n FROM applied`).get().n, 1);
+    assert.equal(store.meta("next"), "5");
+    const revision = store.revision;
+    assert.throws(() => store.applyBatch([
+      run("r2", "running", "2026-12-01T00:00:00.000Z", "7"),
+      { seq: "8", kind: "work_run", op: "upsert", record_id: "r3", at: "x", record: { status: { bad: true } } },
+    ], {}, { next: "8" }));
+    assert.equal(store.database.prepare(`SELECT COUNT(*) AS n FROM work_runs WHERE id = 'r2'`).get().n, 0);
+    assert.equal(store.meta("next"), "5");
+    assert.equal(store.revision, revision);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an older analysis file keeps its applied positions when it opens", () => {
+  const root = mkdtempSync(join(tmpdir(), "insights-"));
+  try {
+    const path = join(root, "insights.sqlite");
+    const first = openStore(path);
+    first.apply(run("r1", "running", "2026-12-01T00:00:00.000Z", "3"));
+    first.database.exec(`
+      DROP TABLE applied;
+      CREATE TABLE seen (kind TEXT NOT NULL, record_id TEXT NOT NULL, seq TEXT NOT NULL, PRIMARY KEY (kind, record_id, seq));
+      INSERT INTO seen VALUES ('work_run', 'r1', '2'), ('work_run', 'r1', '3');
+    `);
+    first.database.close();
+    const reopened = openStore(path);
+    assert.equal(reopened.database.prepare(`SELECT seq FROM applied WHERE record_id = 'r1'`).get().seq, 3);
+    assert.equal(reopened.database.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'seen'`).get(), undefined);
+    reopened.apply(run("r1", "failed", "2026-12-01T00:00:00.000Z", "3"));
+    assert.equal(reopened.database.prepare(`SELECT status FROM work_runs WHERE id = 'r1'`).get().status, "running");
+    reopened.database.close();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("source names stay after the catalog no longer returns them", () => {
+  const { store, root } = tempStore();
+  try {
+    store.rememberSources([
+      { source: "crm-project", label: "CRM 项目", conversation_fields: [{ key: "project_name", label: "项目名称" }] },
+      { source: "", label: "忽略" },
+    ]);
+    store.rememberSources([
+      { source: "crm-project", label: "CRM 项目", conversation_fields: [{ key: "project_status", label: "项目状态" }] },
+    ]);
+    assert.deepEqual(store.sourceCatalog(), [{
+      source: "crm-project",
+      label: "CRM 项目",
+      conversation_fields: [{ key: "project_status", label: "项目状态" }],
+    }]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 function tempStore() {
   const root = mkdtempSync(join(tmpdir(), "insights-"));
   return { root, store: openStore(join(root, "insights.sqlite")) };
@@ -259,6 +575,70 @@ function automationDraft() {
     },
   };
 }
+
+test("bar and line charts compare measures that share one scale", () => {
+  const { store, root } = tempStore();
+  try {
+    store.apply(run("r1", "failed", "2026-12-01T00:00:00.000Z", "1"));
+    const completed = run("r2", "completed", "2026-12-01T02:00:00.000Z", "2");
+    completed.record.uncached_input_tokens = 10;
+    completed.record.cache_read_tokens = 0;
+    completed.record.cache_write_tokens = 1;
+    completed.record.output_tokens = 4;
+    store.apply(completed);
+    const board = {
+      id: "compare",
+      title: "对比",
+      builtin: false,
+      filter: {
+        range: { kind: "absolute", from: "2026-12-01T00:00:00.000Z", to: "2026-12-03T00:00:00.000Z" },
+        timezone: "UTC",
+      },
+      components: [
+        { id: "line", title: "运行", dataset: "work_runs", measure: "run_count", measures: ["failed_count"], presentation: "line", grain: "day" },
+        { id: "tokens", title: "token", dataset: "work_runs", measure: "output_tokens", measures: ["uncached_input_tokens", "cache_read_tokens", "cache_write_tokens"], presentation: "bar", grain: "day" },
+      ],
+      layout: [
+        { component_id: "line", x: 0, y: 0, w: 6, h: 4 },
+        { component_id: "tokens", x: 6, y: 0, w: 6, h: 4 },
+      ],
+    };
+    const result = queryBoard(store.database, board, now);
+    const line = component(result, "line");
+    assert.deepEqual(line.series.map((item) => item.key), ["run_count", "failed_count"]);
+    assert.equal(line.series[0].points.find((point) => point.key === "2026-12-01").value, 2);
+    assert.equal(line.series[1].points.find((point) => point.key === "2026-12-01").value, 1);
+    assert.equal(line.series[0].points.find((point) => point.key === "2026-12-02").value, 0);
+    const day = component(result, "tokens").buckets.find((bucket) => bucket.key === "2026-12-01");
+    assert.equal(day.series.find((item) => item.key === "output_tokens").value, 4);
+    assert.equal(day.series.find((item) => item.key === "cache_read_tokens").value, 0);
+    assert.equal(day.series.find((item) => item.key === "cache_write_tokens").value, 1);
+    assert.equal(queryDetail(store.database, board, { component_id: "line", key: "2026-12-01", series_key: "failed_count" }, now).total, 1);
+    const saved = validateBoard(board);
+    assert.deepEqual(saved.components[0].measures, ["failed_count"]);
+    assert.throws(() => validateBoard({
+      ...board,
+      components: [{ ...board.components[0], measures: ["failure_rate"] }, board.components[1]],
+    }), BoardError);
+    assert.throws(() => validateBoard({
+      ...board,
+      components: [{ ...board.components[0], presentation: "number", measures: ["failed_count"], split: undefined, grain: undefined }, board.components[1]],
+    }), BoardError);
+    assert.throws(() => validateBoard({
+      ...board,
+      components: [{ ...board.components[0], split: "status" }, board.components[1]],
+    }), BoardError);
+    assert.doesNotThrow(() => validateBoard({
+      ...board,
+      components: [
+        { id: "line", title: "响应", dataset: "conversations", measure: "first_response_median", measures: ["first_response_p90"], presentation: "line", grain: "day" },
+        board.components[1],
+      ],
+    }));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 function message(id, threadId, occurredAt, direction, seq) {
   return {
