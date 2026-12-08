@@ -329,6 +329,7 @@ export function pageHtml() {
   .lhead .hcell:hover .hmenu, .lhead .hcell.open .hmenu { opacity: 1; }
   .lhead .hmenu:hover, .lhead .hcell.open .hmenu { background: var(--hover); color: var(--ink); }
   .lhead .grip { position: absolute; top: 4px; bottom: 4px; right: -9px; width: 6px; z-index: 2; cursor: col-resize; border-radius: 3px; }
+  .lhead > .hcell:last-child .grip { right: -7px; }
   .lhead .grip:hover, .widget.resizing .grip.on { background: var(--accent); opacity: .5; }
   .widget.resizing, .widget.resizing * { cursor: col-resize !important; user-select: none; }
   .lhead > .frz, .lrow > .frz { position: sticky; z-index: 1; background: var(--rowbg); box-shadow: 12px 0 0 var(--rowbg); }
