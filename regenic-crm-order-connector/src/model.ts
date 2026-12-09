@@ -233,7 +233,12 @@ export interface DeliveryStore {
   ): Promise<Array<{
     id: string;
     scope: "missing" | "in" | "out";
-    order: { status?: string; isDeleted?: boolean; inDeliveryView?: boolean } | null;
+    order: {
+      status?: string;
+      isDeleted?: boolean;
+      inDeliveryView?: boolean;
+      inExternalSubmit?: boolean;
+    } | null;
   }>>;
   /** 这张订单还在不在所选品牌和项目里。库里没有这张单是 missing。不看交付状态，也不看是否还在交付视图。 */
   orderBrandProject(id: string, brandIds: string[] | undefined, projectIds: string[]): Promise<"missing" | "in" | "out">;

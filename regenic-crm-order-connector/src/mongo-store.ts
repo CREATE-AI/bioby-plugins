@@ -161,6 +161,7 @@ export function mongoStore(uri: string, dbName: string, concurrency?: number): D
             status: stringOf(workflow?.status),
             isDeleted: row.isDeleted === true,
             inDeliveryView: asRecord(row.viewFlags)?.inDeliveryView === true,
+            inExternalSubmit: asRecord(row.viewFlags)?.inSubmitView === true,
           },
         };
       });
@@ -326,6 +327,7 @@ const ORDER_LEAVE_FIELDS = {
   projectId: 1,
   isDeleted: 1,
   "viewFlags.inDeliveryView": 1,
+  "viewFlags.inSubmitView": 1,
   "selectedWorkflow.status": 1,
 };
 

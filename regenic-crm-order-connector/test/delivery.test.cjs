@@ -28,6 +28,7 @@ const {
   keepInDirectory,
   orderNeedsClose,
   ordersBlockingDirectory,
+  orderBlocksDirectory,
   selectionOf,
   stillOpenOutsideStatus,
 } = require("../dist/driver");
@@ -915,6 +916,39 @@ test("an open order leaving the recent list does not hold the directory", async 
     needsEnd: (missing) => ordersBlockingDirectory(store, missing),
   });
   assert.equal(held.complete, false);
+});
+
+test("an order still in the submit view does not hold the after-external directory", async () => {
+  const reviewing = { status: "FOLLOWING", inDeliveryView: false, inExternalSubmit: true, isDeleted: false };
+  const endedSubmit = { status: "ABANDONED", inDeliveryView: false, inExternalSubmit: true, isDeleted: false };
+  const leftBoth = { status: "FOLLOWING", inDeliveryView: false, inExternalSubmit: false, isDeleted: false };
+  const store = {
+    async listOrderLeaves(ids) {
+      const orders = { reviewing, ended: endedSubmit, left: leftBoth };
+      return ids.map((id) => ({ id, scope: "in", order: orders[id] ?? null }));
+    },
+  };
+  assert.equal(orderBlocksDirectory(reviewing, true), false);
+  assert.equal(orderBlocksDirectory(endedSubmit, true), true);
+  assert.equal(orderBlocksDirectory(leftBoth, true), true);
+  assert.equal(orderBlocksDirectory(reviewing, false), true);
+  assert.deepEqual(
+    await ordersBlockingDirectory(store, ["reviewing", "ended", "left", "missing"], true),
+    ["ended", "left", "missing"],
+  );
+  const memory = freshDirectoryMemory(0);
+  memory.previousIds = ["stay", "reviewing"];
+  const released = await listDirectoryPage({
+    cursor: JSON.stringify({ v: 2, afterId: null, seen: [], emitted: [], scanDone: false }),
+    concurrency: 10,
+    now: 5_000,
+    memory,
+    restartWaitMs: 1_000,
+    listOpenIds: async () => [{ id: "stay", nickname: "小明" }],
+    needsEnd: (missing) => ordersBlockingDirectory(store, missing, true),
+  });
+  assert.equal(released.complete, true);
+  assert.deepEqual(memory.previousIds, ["stay"]);
 });
 
 test("a retained order keeps its thread title on the next page", async () => {

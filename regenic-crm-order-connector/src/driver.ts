@@ -135,11 +135,13 @@ export const crmDeliverySyncDriver: ChannelDriver = {
               concurrency: concurrencyOf(installation),
               now: Date.now(),
               memory: state,
-              // 指定状态：未选的进行中状态留在目录里。其他模式：还开着的订单离开名单不卡住目录。
-              // 已结束、删除或离开视图的，都要等结束步骤写完。
+              // 指定状态：未选的进行中状态留在目录里。
+              // 最新、自选、全部：还开着的订单离开名单不卡住目录。
+              // 已外提以后：还在提报视图、交付状态没结束的，同样不卡住。推送不会给它写结束。
+              // 已结束、删除、两个视图都离开、或库里没有的，都要等结束步骤写完。
               needsEnd: mode === "status"
                 ? (missing) => ordersAwaitingEnd(store, installation.config, missing, state)
-                : (missing) => ordersBlockingDirectory(store, missing),
+                : (missing) => ordersBlockingDirectory(store, missing, mode === "after_external"),
               retain: mode === "status"
                 ? (missing) => ordersToRetain(store, installation.config, missing, state)
                 : undefined,
@@ -794,17 +796,34 @@ async function classifyLeft(
   return rows;
 }
 
-/** 最新、自选、全部：还开着的订单离开名单不挡目录。要写结束的才留下等。 */
+/**
+ * 还开着的订单离开名单不挡目录。要写结束的才留下等。
+ * 已外提以后，还在提报视图里的订单推送会继续开着，交付状态没结束就不挡。
+ */
+export function orderBlocksDirectory(
+  order: { status?: string; isDeleted?: boolean; inDeliveryView?: boolean; inExternalSubmit?: boolean } | null,
+  keepExternalSubmit: boolean,
+): boolean {
+  if (!order || order.isDeleted === true) {
+    return true;
+  }
+  if (order.inDeliveryView === true || (keepExternalSubmit && order.inExternalSubmit === true)) {
+    return isEndedStatus(order.status);
+  }
+  return true;
+}
+
 export async function ordersBlockingDirectory(
   store: Pick<DeliveryStore, "listOrderLeaves">,
   ids: string[],
+  keepExternalSubmit = false,
 ): Promise<string[]> {
   if (ids.length === 0) {
     return [];
   }
   const waiting: string[] = [];
   for (const row of await store.listOrderLeaves(ids, undefined, [])) {
-    if (orderNeedsClose(row.order)) {
+    if (orderBlocksDirectory(row.order, keepExternalSubmit)) {
       waiting.push(row.id);
     }
   }
