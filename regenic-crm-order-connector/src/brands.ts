@@ -29,34 +29,33 @@ export function selectsAll(value: unknown): boolean {
 }
 
 /**
- * 开关打开就是全部品牌。
- * 开关明确关掉时，旁边再勾的品牌要留下；`*` 不再把它们清掉。
- * 关掉以后名单里只剩以前存的 `*`、没有具体品牌，仍算全部，避免一保存就把旧配置收成空。
- * 没有这个开关的旧配置，名单里的 `*` 仍是全部品牌。
+ * 品牌列表里勾了「全部」就是全部品牌。同时勾了具体品牌也按全部记，保存后只留下这一项。
+ * 只勾了具体品牌时，旧配置里的 all_brands 不再把它们清掉。
+ * 名单是空的、但以前存过 all_brands，仍算全部，避免一打开就丢掉同步范围。
  */
 export function wantsEveryBrand(config: Record<string, unknown>): boolean {
-  if (config.all_brands === true) {
+  if (selectsAll(config.brand_ids)) {
     return true;
   }
-  if (config.all_brands === false) {
-    return brandIdsOf(config).length === 0 && selectsAll(config.brand_ids);
+  if (brandIdsOf(config).length > 0) {
+    return false;
   }
-  return selectsAll(config.brand_ids);
+  return config.all_brands === true;
 }
 
 /**
- * 开关打开就是全部项目。
- * 开关明确关掉时，只保留具体项目，`*` 不再代表全部。
- * 没有这个开关的旧配置，名单里的 `*` 仍是全部项目。
+ * 项目列表里勾了「全部」就是这些品牌下的每一个项目。
+ * 只勾了具体项目时，旧配置里的 all_projects 不再把它们清掉。
+ * 名单是空的、但以前存过 all_projects，仍算全部。什么都没选时，查询本身也不按项目收窄。
  */
 export function wantsEveryProject(config: Record<string, unknown>): boolean {
-  if (config.all_projects === true) {
+  if (selectsAll(config.project_ids)) {
     return true;
   }
-  if (config.all_projects === false) {
+  if (projectIdsOf(config).length > 0) {
     return false;
   }
-  return selectsAll(config.project_ids);
+  return config.all_projects === true;
 }
 
 /**
@@ -80,6 +79,35 @@ export function projectQueryIds(config: Record<string, unknown>): string[] {
 
 function concreteIds(value: unknown): string[] {
   return uniqueStrings(value).filter((id) => id !== ALL_SCOPE);
+}
+
+/**
+ * 这张订单在不在当前品牌和项目里。不看交付状态。
+ * brandIds 不传是全部品牌。空数组是还没选品牌，一张都不算在内。
+ */
+export function orderMatchesScope(
+  row: { brandId?: string; projectId?: string },
+  brandIds: string[] | undefined,
+  brandProjectIds: readonly string[],
+  selectedProjectIds: readonly string[],
+): "in" | "out" {
+  if (!brandIds) {
+    const picked = uniqueStrings(selectedProjectIds);
+    if (picked.length === 0) {
+      return "in";
+    }
+    return row.projectId && picked.includes(row.projectId) ? "in" : "out";
+  }
+  if (brandIds.length === 0) {
+    return "out";
+  }
+  const narrowed = narrowProjectIds(brandProjectIds, selectedProjectIds);
+  if (narrowed.restricted) {
+    return row.projectId && narrowed.ids.includes(row.projectId) ? "in" : "out";
+  }
+  const inBrand = Boolean(row.brandId && brandIds.includes(row.brandId));
+  const inProject = Boolean(row.projectId && brandProjectIds.includes(row.projectId));
+  return inBrand || inProject ? "in" : "out";
 }
 
 /**

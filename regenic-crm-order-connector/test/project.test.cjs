@@ -35,35 +35,43 @@ test("project install keeps newest by default and only offers newest or all", ()
   const brands = catalog.fields.find((field) => field.key === "brand_ids");
   assert.equal(brands.multiple, true);
   assert.equal(brands.widget, "multi_select");
+  assert.equal(catalog.fields.some((field) => field.key === "all_brands"), false);
   assert.deepEqual(brands.options_depends_on, ["mongo_uri", "mongo_db"]);
-  assert.deepEqual(brands.visible_when, { field: "all_brands", value: "false" });
+  assert.equal(brands.visible_when, undefined);
   const everyBrand = projectInstallConfig({
     mongo_uri: "mongodb://localhost:27017/crm",
     brand_ids: ["*", "b1"],
     brand_names: "全部品牌,甲",
   });
   assert.equal(everyBrand.all_brands, true);
-  assert.deepEqual(everyBrand.brand_ids, []);
-  assert.equal(everyBrand.brand_names, undefined);
+  assert.deepEqual(everyBrand.brand_ids, ["*"]);
+  assert.deepEqual(everyBrand.brand_names, ["全部品牌"]);
   const switched = projectInstallConfig({
     mongo_uri: "mongodb://localhost:27017/crm",
     all_brands: true,
     brand_ids: ["b1"],
   });
-  assert.equal(switched.all_brands, true);
-  assert.deepEqual(switched.brand_ids, []);
+  assert.equal(switched.all_brands, undefined);
+  assert.deepEqual(switched.brand_ids, ["b1"]);
   const pickedBesideAll = projectInstallConfig({
     mongo_uri: "mongodb://localhost:27017/crm",
     all_brands: false,
     brand_ids: ["*", "b1"],
   });
-  assert.equal(pickedBesideAll.all_brands, undefined);
-  assert.deepEqual(pickedBesideAll.brand_ids, ["b1"]);
+  assert.equal(pickedBesideAll.all_brands, true);
+  assert.deepEqual(pickedBesideAll.brand_ids, ["*"]);
+  const rememberedAll = projectInstallConfig({
+    mongo_uri: "mongodb://localhost:27017/crm",
+    all_brands: true,
+    brand_ids: [],
+  });
+  assert.equal(rememberedAll.all_brands, true);
+  assert.deepEqual(rememberedAll.brand_ids, ["*"]);
   const projects = catalog.fields.find((field) => field.key === "project_ids");
   assert.equal(projects.widget, "multi_select");
   assert.equal(projects.required, true);
   assert.deepEqual(projects.visible_when, { field: "selection", value: "pick" });
-  assert.deepEqual(projects.options_depends_on, ["mongo_uri", "mongo_db", "all_brands", "brand_ids"]);
+  assert.deepEqual(projects.options_depends_on, ["mongo_uri", "mongo_db", "brand_ids"]);
   assert.throws(() => projectInstallConfig({
     mongo_uri: "mongodb://localhost:27017/crm",
     selection: "pick",

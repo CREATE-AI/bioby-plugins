@@ -222,6 +222,19 @@ export interface DeliveryStore {
   listHeadsByIds(ids: string[], brandIds?: string[], projectIds?: string[]): Promise<OpenOrderHead[]>;
   /** 这些编号里，已经删除或不在交付视图的。还在视图里、只是状态变了的不算。 */
   listOrdersNeedingEnd(ids: string[]): Promise<string[]>;
+  /**
+   * 一次读出这些订单的范围和是否还开着。库里没有的是 missing。
+   * brandIds 不传表示不按品牌收。
+   */
+  listOrderLeaves(
+    ids: string[],
+    brandIds: string[] | undefined,
+    projectIds: string[],
+  ): Promise<Array<{
+    id: string;
+    scope: "missing" | "in" | "out";
+    order: { status?: string; isDeleted?: boolean; inDeliveryView?: boolean } | null;
+  }>>;
   /** 这张订单还在不在所选品牌和项目里。库里没有这张单是 missing。不看交付状态，也不看是否还在交付视图。 */
   orderBrandProject(id: string, brandIds: string[] | undefined, projectIds: string[]): Promise<"missing" | "in" | "out">;
   readOrder(id: string): Promise<OrderDoc | null>;

@@ -6,7 +6,7 @@ import {
   type JsonValue,
   type SyncSource,
 } from "@regenic/domain";
-import { ALL_SCOPE, allBrandChoice, brandIdsOf, brandQueryIds, pageChoices, projectIdsOf, selectsAll, wantsEveryBrand } from "./brands";
+import { ALL_SCOPE, allBrandChoice, brandIdsOf, brandQueryIds, pageChoices, projectIdsOf, wantsEveryBrand } from "./brands";
 import { freshDirectoryMemory, listDirectoryPage, pageSelectedHeads } from "./directory";
 import {
   asSyncError,
@@ -234,16 +234,6 @@ export const crmProjectSyncDriver: ChannelDriver = {
           placeholder: "field.mongoDb.placeholder",
         },
         {
-          key: "all_brands",
-          type: "boolean" as const,
-          widget: "switch" as const,
-          label: "field.allBrands",
-          description: "field.allBrands.description",
-          group: "group.scope",
-          required: false,
-          default: false,
-        },
-        {
           key: "brand_ids",
           type: "string_array" as const,
           widget: "multi_select" as const,
@@ -256,7 +246,6 @@ export const crmProjectSyncDriver: ChannelDriver = {
           options_depends_on: ["mongo_uri", "mongo_db"],
           option_labels_key: "brand_names",
           placeholder: "field.brands.placeholder",
-          visible_when: { field: "all_brands", value: "false" },
         },
         {
           key: "selection",
@@ -283,7 +272,7 @@ export const crmProjectSyncDriver: ChannelDriver = {
           required: true,
           multiple: true,
           dynamic_options: true,
-          options_depends_on: ["mongo_uri", "mongo_db", "all_brands", "brand_ids"],
+          options_depends_on: ["mongo_uri", "mongo_db", "brand_ids"],
           option_labels_key: "project_names",
           placeholder: "field.projects.placeholder",
           visible_when: { field: "selection", value: "pick" },
@@ -342,10 +331,7 @@ export const crmProjectSyncDriver: ChannelDriver = {
     try {
       if (field === "brand_ids") {
         const selected = await savedChoiceIds(env, values, "brand_ids", PROJECT_CONNECTOR_TYPE);
-        const listed = [
-          ...(selectsAll(selected) ? [allBrandChoice()] : []),
-          ...await listBrandChoices(saved.uri, saved.db),
-        ];
+        const listed = [allBrandChoice(), ...await listBrandChoices(saved.uri, saved.db)];
         return pageChoices(await withMissingBrands(saved, listed, selected), query, cursor, limit, selected);
       }
       const brands = brandQueryIds({
@@ -384,8 +370,8 @@ export function projectInstallConfig(config: Record<string, unknown>): Record<st
   const db = stringOf(config.mongo_db) || (uri ? databaseFromUri(uri) : "");
   const selection = projectSelectionOf(config);
   const everyBrand = wantsEveryBrand(config);
-  const brandIds = everyBrand ? [] : brandIdsOf(config);
-  const brandNames = stringList(config.brand_names);
+  const brandIds = everyBrand ? [ALL_SCOPE] : brandIdsOf(config);
+  const brandNames = everyBrand ? ["全部品牌"] : stringList(config.brand_names);
   const projectIds = selection === "pick" ? projectIdsOf(config) : [];
   const projectNames = stringList(config.project_names);
   if (selection === "pick" && projectIds.length === 0) {

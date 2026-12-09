@@ -27,6 +27,7 @@ const {
   goneAction,
   keepInDirectory,
   orderNeedsClose,
+  ordersBlockingDirectory,
   selectionOf,
   stillOpenOutsideStatus,
 } = require("../dist/driver");
@@ -41,7 +42,7 @@ const { mailBelongs } = require("../dist/model");
 const { decodeDocument, decodeStoredText } = require("../dist/stored-text");
 const { compactTime } = require("../dist/time");
 const { SOURCE, mongoPoolSize } = require("../dist/locators");
-const { brandIdsOf, brandQueryIds, narrowProjectIds, pageChoices, projectIdsOf, projectQueryIds } = require("../dist/brands");
+const { brandIdsOf, brandQueryIds, narrowProjectIds, orderMatchesScope, pageChoices, projectIdsOf, projectQueryIds } = require("../dist/brands");
 const { allBrandOrderClause, orderScopeClause } = require("../dist/mongo-store");
 const { clearPushArmed, forgetPushHost, isPushRunning, markPushArmed, pushArmed, pushBatchAdvances, pushRequestAccepted, pushToken, readPushProgress, rememberPushHost, rememberPushedIds, resetPushState, runPushQueues, setPushStateDir, splitPushLanes, startDeliveryPush, stopPush, submitPushBatch } = require("../dist/push");
 const { rememberInstallation } = require("../dist/installation-snapshot");
@@ -106,14 +107,24 @@ test("brand ids keep one copy and paging can search", () => {
   assert.deepEqual(brandIdsOf({ brand_ids: " a, a, b " }), ["a", "b"]);
   assert.deepEqual(brandIdsOf({ brand_ids: ["*", "b1"] }), ["b1"]);
   assert.equal(brandQueryIds({ brand_ids: ["*"] }), undefined);
-  assert.equal(brandQueryIds({ all_brands: true, brand_ids: ["b1"] }), undefined);
-  assert.deepEqual(brandQueryIds({ all_brands: false, brand_ids: ["*", "b1"] }), ["b1"]);
+  assert.deepEqual(brandQueryIds({ all_brands: true, brand_ids: ["b1"] }), ["b1"]);
+  assert.equal(brandQueryIds({ all_brands: false, brand_ids: ["*", "b1"] }), undefined);
   assert.equal(brandQueryIds({ all_brands: false, brand_ids: ["*"] }), undefined);
+  assert.equal(brandQueryIds({ all_brands: true, brand_ids: [] }), undefined);
   assert.deepEqual(brandQueryIds({ brand_ids: [] }), []);
+  assert.equal(orderMatchesScope({ brandId: "b1", projectId: "p1" }, undefined, [], []), "in");
+  assert.equal(orderMatchesScope({ projectId: "p9" }, undefined, [], ["p1"]), "out");
+  assert.equal(orderMatchesScope({ brandId: "b1", projectId: "p1" }, [], ["p1"], []), "out");
+  assert.equal(orderMatchesScope({ brandId: "b1", projectId: "p9" }, ["b1"], ["p1"], []), "in");
+  assert.equal(orderMatchesScope({ brandId: "b2", projectId: "p1" }, ["b1"], ["p1"], []), "in");
+  assert.equal(orderMatchesScope({ brandId: "b2", projectId: "p9" }, ["b1"], ["p1"], []), "out");
+  assert.equal(orderMatchesScope({ projectId: "p1" }, ["b1"], ["p1", "p2"], ["p2"]), "out");
+  assert.equal(orderMatchesScope({ projectId: "p2" }, ["b1"], ["p1", "p2"], ["p2"]), "in");
   assert.deepEqual(projectIdsOf({ project_ids: ["*", "p1"] }), ["p1"]);
   assert.deepEqual(projectQueryIds({ project_ids: ["*"] }), []);
-  assert.deepEqual(projectQueryIds({ all_projects: true, project_ids: ["p1"] }), []);
-  assert.deepEqual(projectQueryIds({ all_projects: false, project_ids: ["*", "p1"] }), ["p1"]);
+  assert.deepEqual(projectQueryIds({ all_projects: true, project_ids: ["p1"] }), ["p1"]);
+  assert.deepEqual(projectQueryIds({ all_projects: false, project_ids: ["*", "p1"] }), []);
+  assert.deepEqual(projectQueryIds({ all_projects: true, project_ids: [] }), []);
   assert.equal(allBrandOrderClause(undefined), undefined);
   assert.deepEqual(allBrandOrderClause(["p1"]), { projectId: { $in: ["p1"] } });
   const allBrands = pageChoices([
@@ -538,37 +549,47 @@ test("install rejects a bad Mongo URI and keeps the secret field for the host to
     project_names: "全部项目",
   });
   assert.equal(every.all_brands, true);
-  assert.deepEqual(every.brand_ids, []);
-  assert.equal(every.brand_names, undefined);
+  assert.deepEqual(every.brand_ids, ["*"]);
+  assert.deepEqual(every.brand_names, ["全部品牌"]);
   assert.equal(every.all_projects, true);
-  assert.deepEqual(every.project_ids, []);
-  assert.equal(every.project_names, undefined);
+  assert.deepEqual(every.project_ids, ["*"]);
+  assert.deepEqual(every.project_names, ["全部项目"]);
   const switched = installConfig({
     all_brands: true,
     brand_ids: ["b1"],
     all_projects: true,
     project_ids: ["p1"],
   });
-  assert.equal(switched.all_brands, true);
-  assert.deepEqual(switched.brand_ids, []);
-  assert.equal(switched.all_projects, true);
-  assert.deepEqual(switched.project_ids, []);
+  assert.equal(switched.all_brands, undefined);
+  assert.deepEqual(switched.brand_ids, ["b1"]);
+  assert.equal(switched.all_projects, undefined);
+  assert.deepEqual(switched.project_ids, ["p1"]);
   const pickedBesideAll = installConfig({
     all_brands: false,
     brand_ids: ["*", "b1"],
     all_projects: false,
     project_ids: ["*", "p1"],
   });
-  assert.equal(pickedBesideAll.all_brands, undefined);
-  assert.deepEqual(pickedBesideAll.brand_ids, ["b1"]);
-  assert.equal(pickedBesideAll.all_projects, undefined);
-  assert.deepEqual(pickedBesideAll.project_ids, ["p1"]);
+  assert.equal(pickedBesideAll.all_brands, true);
+  assert.deepEqual(pickedBesideAll.brand_ids, ["*"]);
+  assert.equal(pickedBesideAll.all_projects, true);
+  assert.deepEqual(pickedBesideAll.project_ids, ["*"]);
   const legacyAll = installConfig({
     all_brands: false,
     brand_ids: ["*"],
   });
   assert.equal(legacyAll.all_brands, true);
-  assert.deepEqual(legacyAll.brand_ids, []);
+  assert.deepEqual(legacyAll.brand_ids, ["*"]);
+  const rememberedAll = installConfig({
+    all_brands: true,
+    brand_ids: [],
+    all_projects: true,
+    project_ids: [],
+  });
+  assert.equal(rememberedAll.all_brands, true);
+  assert.deepEqual(rememberedAll.brand_ids, ["*"]);
+  assert.equal(rememberedAll.all_projects, true);
+  assert.deepEqual(rememberedAll.project_ids, ["*"]);
   assert.deepEqual(projectIdsOf({ project_ids: "p1, p1, p2" }), ["p1", "p2"]);
   assert.deepEqual(narrowProjectIds(["p1", "p2", "p3"], undefined), {
     restricted: false,
@@ -609,11 +630,10 @@ test("install rejects a bad Mongo URI and keeps the secret field for the host to
   assert.equal(kept.mongo_db, "crm");
   const catalog = crmDeliverySyncDriver.installCatalog();
   assert.equal(catalog.form_version, 2);
+  assert.equal(catalog.fields.some((field) => field.key === "all_brands" || field.key === "all_projects"), false);
   assert.deepEqual(catalog.fields.map((field) => field.group), [
     "group.connection",
     "group.connection",
-    "group.scope",
-    "group.scope",
     "group.scope",
     "group.scope",
     "group.scope",
@@ -625,11 +645,11 @@ test("install rejects a bad Mongo URI and keeps the secret field for the host to
   ]);
   const brands = catalog.fields.find((field) => field.key === "brand_ids");
   assert.deepEqual(brands.options_depends_on, ["mongo_uri", "mongo_db"]);
-  assert.deepEqual(brands.visible_when, { field: "all_brands", value: "false" });
+  assert.equal(brands.visible_when, undefined);
   const projects = catalog.fields.find((field) => field.key === "project_ids");
   assert.equal(projects.widget, "multi_select");
-  assert.deepEqual(projects.options_depends_on, ["mongo_uri", "mongo_db", "all_brands", "brand_ids"]);
-  assert.deepEqual(projects.visible_when, { field: "all_projects", value: "false" });
+  assert.deepEqual(projects.options_depends_on, ["mongo_uri", "mongo_db", "brand_ids"]);
+  assert.equal(projects.visible_when, undefined);
   assert.equal(projects.required, false);
   const selection = catalog.fields.find((field) => field.key === "selection");
   assert.ok(selection.options.some((option) => option.value === "status"));
@@ -640,7 +660,7 @@ test("install rejects a bad Mongo URI and keeps the secret field for the host to
   assert.equal(statuses.options.some((option) => option.value === "FOLLOWING"), true);
   assert.equal(statuses.options.some((option) => option.value === "DELETED"), false);
   const orders = catalog.fields.find((field) => field.key === "order_ids");
-  assert.deepEqual(orders.options_depends_on, ["mongo_uri", "mongo_db", "all_brands", "brand_ids", "all_projects", "project_ids"]);
+  assert.deepEqual(orders.options_depends_on, ["mongo_uri", "mongo_db", "brand_ids", "project_ids"]);
   assert.equal(catalog.fields.find((field) => field.key === "mongo_uri").widget, "text");
   assert.equal(catalog.fields.find((field) => field.key === "mongo_uri").secret, undefined);
   assert.equal(catalog.fields.every((field) => field.type), true);
@@ -856,6 +876,45 @@ test("a paused order stays in the directory and a finished end can leave", async
   });
   assert.equal(released.complete, true);
   assert.deepEqual(memory.previousIds, ["stay", "paused"]);
+});
+
+test("an open order leaving the recent list does not hold the directory", async () => {
+  const open = { status: "FOLLOWING", inDeliveryView: true, isDeleted: false };
+  const ended = { status: "ABANDONED", inDeliveryView: true, isDeleted: false };
+  const store = {
+    async listOrderLeaves(ids) {
+      return ids.map((id) => ({
+        id,
+        scope: "in",
+        order: id === "ended" ? ended : id === "missing" ? null : open,
+      }));
+    },
+  };
+  assert.deepEqual(await ordersBlockingDirectory(store, ["open", "ended", "missing"]), ["ended", "missing"]);
+  const memory = freshDirectoryMemory(0);
+  memory.previousIds = ["stay", "open"];
+  const released = await listDirectoryPage({
+    cursor: JSON.stringify({ v: 2, afterId: null, seen: [], emitted: [], scanDone: false }),
+    concurrency: 10,
+    now: 5_000,
+    memory,
+    restartWaitMs: 1_000,
+    listOpenIds: async () => [{ id: "stay", nickname: "小明" }],
+    needsEnd: (missing) => ordersBlockingDirectory(store, missing),
+  });
+  assert.equal(released.complete, true);
+  assert.deepEqual(memory.previousIds, ["stay"]);
+  memory.previousIds = ["stay", "ended"];
+  const held = await listDirectoryPage({
+    cursor: JSON.stringify({ v: 2, afterId: null, seen: [], emitted: [], scanDone: false }),
+    concurrency: 10,
+    now: 5_000,
+    memory,
+    restartWaitMs: 1_000,
+    listOpenIds: async () => [{ id: "stay", nickname: "小明" }],
+    needsEnd: (missing) => ordersBlockingDirectory(store, missing),
+  });
+  assert.equal(held.complete, false);
 });
 
 test("a retained order keeps its thread title on the next page", async () => {

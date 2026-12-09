@@ -39,7 +39,7 @@ import {
   subjectCatalog as deliverySubjectCatalog,
   threadId,
 } from "./locators";
-import { ALL_SCOPE, allBrandChoice, brandIdsOf, brandQueryIds, pageChoices, projectIdsOf, projectQueryIds, selectsAll, uniqueStrings, wantsEveryBrand, wantsEveryProject } from "./brands";
+import { ALL_SCOPE, allBrandChoice, brandIdsOf, brandQueryIds, pageChoices, projectIdsOf, projectQueryIds, uniqueStrings, wantsEveryBrand, wantsEveryProject } from "./brands";
 import { listBrandChoices, listBrandChoicesByIds, listChooserHeads, listOrderHeadsByIds, listProjectChoices, listProjectChoicesByIds, mongoStore } from "./mongo-store";
 import { bindPushWebhook, clearPushArmed, forgetPushHost, kickPush, markPushArmed, pushArmed, readPushProgress, rememberPushHost, startDeliveryPush, stopPush, type GoneAction } from "./push";
 import type { DeliveryStore, OpenOrderHead } from "./model";
@@ -135,10 +135,11 @@ export const crmDeliverySyncDriver: ChannelDriver = {
               concurrency: concurrencyOf(installation),
               now: Date.now(),
               memory: state,
-              // 未选的进行中状态留在目录里，不等结束步骤。已结束、删除或离开视图的，要等结束步骤写完。
+              // 指定状态：未选的进行中状态留在目录里。其他模式：还开着的订单离开名单不卡住目录。
+              // 已结束、删除或离开视图的，都要等结束步骤写完。
               needsEnd: mode === "status"
                 ? (missing) => ordersAwaitingEnd(store, installation.config, missing, state)
-                : undefined,
+                : (missing) => ordersBlockingDirectory(store, missing),
               retain: mode === "status"
                 ? (missing) => ordersToRetain(store, installation.config, missing, state)
                 : undefined,
@@ -260,16 +261,6 @@ export const crmDeliverySyncDriver: ChannelDriver = {
           placeholder: "field.mongoDb.placeholder",
         },
         {
-          key: "all_brands",
-          type: "boolean" as const,
-          widget: "switch" as const,
-          label: "field.allBrands",
-          description: "field.allBrands.description",
-          group: "group.scope",
-          required: false,
-          default: false,
-        },
-        {
           key: "brand_ids",
           type: "string_array" as const,
           widget: "multi_select" as const,
@@ -282,17 +273,6 @@ export const crmDeliverySyncDriver: ChannelDriver = {
           options_depends_on: ["mongo_uri", "mongo_db"],
           option_labels_key: "brand_names",
           placeholder: "field.brands.placeholder",
-          visible_when: { field: "all_brands", value: "false" },
-        },
-        {
-          key: "all_projects",
-          type: "boolean" as const,
-          widget: "switch" as const,
-          label: "field.allProjects",
-          description: "field.allProjects.description",
-          group: "group.scope",
-          required: false,
-          default: false,
         },
         {
           key: "project_ids",
@@ -304,10 +284,9 @@ export const crmDeliverySyncDriver: ChannelDriver = {
           required: false,
           multiple: true,
           dynamic_options: true,
-          options_depends_on: ["mongo_uri", "mongo_db", "all_brands", "brand_ids"],
+          options_depends_on: ["mongo_uri", "mongo_db", "brand_ids"],
           option_labels_key: "project_names",
           placeholder: "field.projects.placeholder",
-          visible_when: { field: "all_projects", value: "false" },
         },
         {
           key: "selection",
@@ -351,7 +330,7 @@ export const crmDeliverySyncDriver: ChannelDriver = {
           required: true,
           multiple: true,
           dynamic_options: true,
-          options_depends_on: ["mongo_uri", "mongo_db", "all_brands", "brand_ids", "all_projects", "project_ids"],
+          options_depends_on: ["mongo_uri", "mongo_db", "brand_ids", "project_ids"],
           placeholder: "field.orderIds.placeholder",
           option_labels_key: "order_names",
           visible_when: { field: "selection", value: "pick" },
@@ -416,10 +395,7 @@ export const crmDeliverySyncDriver: ChannelDriver = {
     try {
       if (field === "brand_ids") {
         const selected = await savedChoiceIds(env, values, "brand_ids", CONNECTOR_TYPE);
-        const listed = [
-          ...(selectsAll(selected) ? [allChoice("brands")] : []),
-          ...await cachedBrandOptions(saved),
-        ];
+        const listed = [allChoice("brands"), ...await cachedBrandOptions(saved)];
         return pageChoices(
           await withMissingBrands(saved, listed, selected),
           query, cursor, limit, selected,
@@ -430,10 +406,7 @@ export const crmDeliverySyncDriver: ChannelDriver = {
         const selected = await savedChoiceIds(env, values, "project_ids", CONNECTOR_TYPE);
         const listed = brands && brands.length === 0
           ? []
-          : [
-            ...(selectsAll(selected) ? [allChoice("projects")] : []),
-            ...await cachedProjectOptions(saved, brands),
-          ];
+          : [allChoice("projects"), ...await cachedProjectOptions(saved, brands)];
         return pageChoices(
           await withMissingProjects(saved, listed, selected),
           query, cursor, limit, selected,
@@ -486,8 +459,8 @@ export function installConfig(config: Record<string, unknown>): Record<string, J
   const selection = selectionOf(config);
   const everyBrand = wantsEveryBrand(config);
   const everyProject = wantsEveryProject(config);
-  const brandIds = everyBrand ? [] : brandIdsOf(config);
-  const projectIds = everyProject ? [] : projectIdsOf(config);
+  const brandIds = everyBrand ? [ALL_SCOPE] : brandIdsOf(config);
+  const projectIds = everyProject ? [ALL_SCOPE] : projectIdsOf(config);
   const stored: Record<string, JsonValue> = {
     ...(uri ? { mongo_uri: uri } : {}),
     ...(db ? { mongo_db: db } : {}),
@@ -499,11 +472,11 @@ export function installConfig(config: Record<string, unknown>): Record<string, J
     ...(everyProject ? { all_projects: true } : {}),
     project_ids: projectIds,
   };
-  const brandNames = csvList(config.brand_names);
+  const brandNames = everyBrand ? ["全部品牌"] : csvList(config.brand_names);
   if (brandNames.length > 0 && brandNames.length === brandIds.length) {
     stored.brand_names = brandNames;
   }
-  const projectNames = csvList(config.project_names);
+  const projectNames = everyProject ? ["全部项目"] : csvList(config.project_names);
   if (projectNames.length > 0 && projectNames.length === projectIds.length) {
     stored.project_names = projectNames;
   }
@@ -802,25 +775,40 @@ async function classifyLeft(
   const selected = statusCodesOf(config);
   const projects = projectQueryIds(config);
   const rows = [];
-  for (const id of ids) {
-    const scope = await store.orderBrandProject(id, brands, projects);
-    if (scope === "out") {
+  for (const row of await store.listOrderLeaves(ids, brands, projects)) {
+    if (row.scope === "out") {
       continue;
     }
-    const order = scope === "missing" ? null : await store.readOrder(id);
     rows.push({
-      id,
-      order,
+      id: row.id,
+      order: row.order,
       action: goneAction({
         selection: "status",
         brandIds: brands,
-        scope,
-        order,
+        scope: row.scope,
+        order: row.order,
         selected,
       }),
     });
   }
   return rows;
+}
+
+/** 最新、自选、全部：还开着的订单离开名单不挡目录。要写结束的才留下等。 */
+export async function ordersBlockingDirectory(
+  store: Pick<DeliveryStore, "listOrderLeaves">,
+  ids: string[],
+): Promise<string[]> {
+  if (ids.length === 0) {
+    return [];
+  }
+  const waiting: string[] = [];
+  for (const row of await store.listOrderLeaves(ids, undefined, [])) {
+    if (orderNeedsClose(row.order)) {
+      waiting.push(row.id);
+    }
+  }
+  return waiting;
 }
 
 async function deliveryMemberLabels(store: DeliveryStore, ids: string[]): Promise<Record<string, string>> {

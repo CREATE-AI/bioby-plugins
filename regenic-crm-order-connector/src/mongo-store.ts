@@ -8,7 +8,7 @@ import {
   type FindCursor,
   type FindOptions,
 } from "mongodb";
-import { narrowProjectIds, uniqueStrings } from "./brands";
+import { narrowProjectIds, orderMatchesScope, uniqueStrings } from "./brands";
 import { POOL_IDLE_MS, mongoPoolSize } from "./locators";
 import { decodeDocument } from "./stored-text";
 import { statusFilterValues } from "./status";
@@ -122,6 +122,48 @@ export function mongoStore(uri: string, dbName: string, concurrency?: number): D
         .toArray();
       const stillOpen = new Set(open.map((row) => idOf(row._id)));
       return unique.filter((id) => !stillOpen.has(id));
+    },
+
+    async listOrderLeaves(ids, brandIds, projectIds) {
+      const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+      if (unique.length === 0) {
+        return [];
+      }
+      const database = await db();
+      const brand = await scopeFor(database, brandIds);
+      const found = new Map<string, Document>();
+      for (let index = 0; index < unique.length; index += LEAVE_CHUNK) {
+        const slice = unique.slice(index, index + LEAVE_CHUNK);
+        const rows = await database
+          .collection("project_fields")
+          .find(loose({ _id: { $in: slice.map(asId) } }))
+          .project(ORDER_LEAVE_FIELDS)
+          .toArray();
+        for (const row of rows) {
+          found.set(idOf(row._id), row);
+        }
+      }
+      return unique.map((id) => {
+        const row = found.get(id);
+        if (!row) {
+          return { id, scope: "missing" as const, order: null };
+        }
+        const workflow = asRecord(row.selectedWorkflow);
+        return {
+          id,
+          scope: orderMatchesScope(
+            { brandId: stringOf(row.brandId), projectId: stringOf(row.projectId) },
+            brandIds,
+            brand?.projectIds ?? [],
+            projectIds,
+          ),
+          order: {
+            status: stringOf(workflow?.status),
+            isDeleted: row.isDeleted === true,
+            inDeliveryView: asRecord(row.viewFlags)?.inDeliveryView === true,
+          },
+        };
+      });
     },
 
     async listHeadsByIds(ids, brandIds, projectIds) {
@@ -276,6 +318,16 @@ export function projectStore(uri: string, dbName: string): ProjectStore {
     },
   };
 }
+
+const LEAVE_CHUNK = 500;
+
+const ORDER_LEAVE_FIELDS = {
+  brandId: 1,
+  projectId: 1,
+  isDeleted: 1,
+  "viewFlags.inDeliveryView": 1,
+  "selectedWorkflow.status": 1,
+};
 
 const ORDER_HEAD_FIELDS = {
   nickname: 1,
