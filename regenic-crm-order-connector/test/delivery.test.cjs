@@ -2769,7 +2769,7 @@ test("a new order found during recheck is pushed before the rest", async () => {
   }
 });
 
-test("a status leave stays watched without another sync, a failed hide stays queued", async () => {
+test("a status leave stays on the seen list and keeps syncing", async () => {
   const dir = mkdtempSync(join(tmpdir(), "crm-push-gone-"));
   setPushStateDir(dir);
   setDeliveryCursorDir(dir);
@@ -2845,7 +2845,7 @@ test("a status leave stays watched without another sync, a failed hide stays que
       hidden = readFileSync(join(dir, `${hideId}.json`), "utf8");
     }
     assert.equal(left, "[\"order-leave\"]");
-    assert.equal(leaveReads, 0);
+    assert.ok(leaveReads > 0);
     assert.equal(hidden, "[\"order-hide\"]");
     assert.notEqual(parseOrderCursor(selectStoredCursor(deliveryCursorKey(hideId, "order-hide"), undefined)).folded, true);
   } finally {

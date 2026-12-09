@@ -354,7 +354,8 @@ export function startDeliveryPush(input: {
   pageSize: number;
   keepExternalSubmit?: boolean;
   /**
-   * 离开名单之后怎么处理。watch：不推进，留在已见名单里继续看。
+   * 离开名单之后怎么处理。watch：留在已见名单里，并继续按订单写入。
+   * 勾选的交付状态只决定这张订单还在不在这一轮名单上。
    * drop：不推进，并从已见名单去掉。sync：照常推进。
    */
   skipGone?: (orderId: string) => Promise<GoneAction>;
@@ -499,12 +500,11 @@ function startLoop(input: {
             try {
               if (!current.has(row.id) && input.skipGone) {
                 const action = await input.skipGone(row.id);
-                if (action === "watch") {
-                  kept.add(row.id);
-                  return;
-                }
                 if (action === "drop") {
                   return;
+                }
+                if (action === "watch") {
+                  kept.add(row.id);
                 }
               }
               await input.pushOne(row, abort.signal);

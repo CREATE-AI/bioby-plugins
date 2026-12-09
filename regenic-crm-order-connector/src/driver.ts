@@ -895,7 +895,10 @@ async function ordersAwaitingEnd(
   return waiting;
 }
 
-/** 离开所选状态名单之后：继续看、丢掉，还是照常推进。 */
+/**
+ * 离开所选状态名单之后：继续留在目录里、丢掉，还是照常推进。
+ * watch 的订单不在这一轮名单上，推送仍按订单 id 写入新状态和跟进。
+ */
 export function goneAction(input: {
   selection: string;
   brandIds: string[] | undefined;
