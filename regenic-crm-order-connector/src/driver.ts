@@ -37,7 +37,7 @@ import {
 } from "./locators";
 import { ALL_SCOPE, allBrandChoice, brandIdsOf, brandQueryIds, pageChoices, projectIdsOf, projectQueryIds, selectsAll, uniqueStrings, wantsEveryBrand, wantsEveryProject } from "./brands";
 import { listBrandChoices, listBrandChoicesByIds, listChooserHeads, listOrderHeadsByIds, listProjectChoices, listProjectChoicesByIds, mongoStore } from "./mongo-store";
-import { bindPushWebhook, clearPushArmed, forgetPushHost, kickPush, markPushArmed, pushArmed, readPushProgress, rememberPushHost, startDeliveryPush, stopPush } from "./push";
+import { bindPushWebhook, clearPushArmed, forgetPushHost, kickPush, markPushArmed, pushArmed, readPushProgress, rememberPushHost, startDeliveryPush, stopPush, type GoneAction } from "./push";
 import type { DeliveryStore, OpenOrderHead } from "./model";
 import { DELIVERY_STATUS_CODES, deliveryStatusText, isEndedStatus, statusCode, statusCopyKey } from "./status";
 import { advanceDelivery, parseOrderCursor } from "./sync";
@@ -572,11 +572,25 @@ function deliveryPushInput(
     pageSize: ORDER_PAGE_SIZE,
     keepExternalSubmit: selectionOf(installation.config) === "after_external",
     skipGone: async (orderId: string) => {
-      if (selectionOf(installation.config) !== "status") {
-        return false;
+      const config = installation.config;
+      const selection = selectionOf(config);
+      const brands = brandQueryIds(config);
+      if (selection !== "status") {
+        return "sync";
       }
-      const order = await (await open()).readOrder(orderId);
-      return stillOpenOutsideStatus(order, statusCodesOf(installation.config));
+      if (brands && brands.length === 0) {
+        return "drop";
+      }
+      const store = await open();
+      const scope = await store.orderBrandProject(orderId, brands, projectQueryIds(config));
+      const order = scope === "missing" ? null : await store.readOrder(orderId);
+      return goneAction({
+        selection,
+        brandIds: brands,
+        scope,
+        order,
+        selected: statusCodesOf(config),
+      });
     },
     listHeads: async () => {
       const brands = brandQueryIds(installation.config);
@@ -734,6 +748,26 @@ function recentOf(config: Record<string, unknown>): number {
 
 function orderIdsOf(config: Record<string, unknown>): string[] {
   return csvList(config.order_ids);
+}
+
+/** 离开所选状态名单之后：继续看、丢掉，还是照常推进。 */
+export function goneAction(input: {
+  selection: string;
+  brandIds: string[] | undefined;
+  scope: "missing" | "in" | "out";
+  order: { status?: string; isDeleted?: boolean; inDeliveryView?: boolean } | null;
+  selected: readonly string[];
+}): GoneAction {
+  if (input.selection !== "status") {
+    return "sync";
+  }
+  if ((input.brandIds && input.brandIds.length === 0) || input.scope === "out") {
+    return "drop";
+  }
+  if (stillOpenOutsideStatus(input.order, input.selected)) {
+    return "watch";
+  }
+  return "sync";
 }
 
 /** 还在交付视图里、状态仍在进行、只是不在所选范围。已结束的状态要照常写结束步骤。 */

@@ -79,6 +79,33 @@ export function mongoStore(uri: string, dbName: string, concurrency?: number): D
       return withProjects(database, rows);
     },
 
+    async orderBrandProject(id, brandIds, projectIds) {
+      const database = await db();
+      const key = id.trim();
+      if (!key) {
+        return "missing";
+      }
+      const existing = await database.collection("project_fields").findOne(
+        loose({ _id: asId(key) }),
+        { projection: { _id: 1 } },
+      );
+      if (!existing) {
+        return "missing";
+      }
+      const brand = await scopeFor(database, brandIds);
+      const scope = brand
+        ? orderScopeClause(brand.brandIds, brand.projectIds, projectIds)
+        : allBrandOrderClause(projectIds);
+      if (!scope) {
+        return "in";
+      }
+      const matched = await database.collection("project_fields").findOne(
+        { $and: [loose({ _id: asId(key) }), loose(scope)] },
+        { projection: { _id: 1 } },
+      );
+      return matched ? "in" : "out";
+    },
+
     async listOrdersNeedingEnd(ids) {
       const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
       if (unique.length === 0) {

@@ -21,6 +21,7 @@ const {
   resetDeliveryCursorMemory,
   selectStoredCursor,
   setDeliveryCursorDir,
+  goneAction,
   selectionOf,
   stillOpenOutsideStatus,
 } = require("../dist/driver");
@@ -2329,6 +2330,15 @@ test("an order still in the delivery view is outside the selected statuses only 
   assert.equal(stillOpenOutsideStatus(order({ status: "WAITING_ADDRESS", inDeliveryView: false }), selected), false);
   assert.equal(stillOpenOutsideStatus(order({ status: "WAITING_ADDRESS", isDeleted: true }), selected), false);
   assert.equal(stillOpenOutsideStatus(null, selected), false);
+  const open = order({ status: "等待地址" });
+  const following = order({ status: "FOLLOWING" });
+  assert.equal(goneAction({ selection: "status", brandIds: ["b1"], scope: "in", order: open, selected }), "watch");
+  assert.equal(goneAction({ selection: "status", brandIds: ["b1"], scope: "in", order: order({ status: "ABANDONED" }), selected }), "sync");
+  assert.equal(goneAction({ selection: "status", brandIds: ["b1"], scope: "out", order: following, selected }), "drop");
+  assert.equal(goneAction({ selection: "status", brandIds: ["b1"], scope: "out", order: open, selected }), "drop");
+  assert.equal(goneAction({ selection: "status", brandIds: [], scope: "in", order: following, selected }), "drop");
+  assert.equal(goneAction({ selection: "status", brandIds: ["b1"], scope: "missing", order: null, selected }), "sync");
+  assert.equal(goneAction({ selection: "all", brandIds: ["b1"], scope: "out", order: following, selected }), "sync");
 });
 
 test("collection records are written, revised, and removed with the order", async () => {
@@ -2555,7 +2565,7 @@ test("a status leave stays watched without another sync, a failed hide stays que
       leaveReads += 1;
       return { order: null, project: null, store: emptyStore() };
     },
-    skipGone: async () => true,
+    skipGone: async () => "watch",
   });
   startDeliveryPush({
     installation: { ...installation, id: hideId },
@@ -2582,6 +2592,89 @@ test("a status leave stays watched without another sync, a failed hide stays que
     stopPush(leaveId);
     stopPush(hideId);
     forgetPushHost(hideId);
+    setThreadFoldClient();
+    resetDeliveryCursorMemory();
+    setDeliveryCursorDir(join(homedir(), ".regenic", "crm-delivery-cursors"));
+    setPushStateDir();
+    resetPushState();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an interrupted round keeps paused orders, and a brand miss is dropped", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "crm-push-abort-"));
+  setPushStateDir(dir);
+  setDeliveryCursorDir(dir);
+  resetDeliveryCursorMemory();
+  const dropId = `push-drop-${process.pid}`;
+  const abortId = `push-abort-${process.pid}`;
+  const dropPath = join(dir, `${dropId}.json`);
+  const abortPath = join(dir, `${abortId}.json`);
+  writeFileSync(dropPath, JSON.stringify(["order-drop"]));
+  writeFileSync(abortPath, JSON.stringify(["paused", "active"]));
+  const abortStamp = statSync(abortPath).mtimeMs;
+  let dropReads = 0;
+  let activeStarted = false;
+  let releaseActive = () => {};
+  const activeGate = new Promise((resolve) => {
+    releaseActive = resolve;
+  });
+  const installation = {
+    org_id: "local-owner",
+    connector_type: "crm-delivery-sync",
+    status: "enabled",
+    config: {},
+    created_at: "2026-11-20T00:00:00.000Z",
+  };
+  setThreadFoldClient({
+    async read() {
+      return { found: false, hidden: false, version: 0 };
+    },
+    async write() {
+      return "ok";
+    },
+  });
+  startDeliveryPush({
+    installation: { ...installation, id: dropId },
+    intervalMs: 60_000,
+    concurrency: 1,
+    pageSize: 1,
+    listHeads: async () => [],
+    readOrder: async () => {
+      dropReads += 1;
+      return { order: null, project: null, store: emptyStore() };
+    },
+    skipGone: async () => "drop",
+  });
+  startDeliveryPush({
+    installation: { ...installation, id: abortId },
+    intervalMs: 60_000,
+    concurrency: 1,
+    pageSize: 1,
+    listHeads: async () => [{ id: "active", status: "FOLLOWING" }],
+    readOrder: async () => {
+      activeStarted = true;
+      await activeGate;
+      return { order: null, project: null, store: emptyStore() };
+    },
+    skipGone: async () => "watch",
+  });
+  try {
+    const started = Date.now();
+    while (Date.now() - started < 2500 && (!activeStarted || readFileSync(dropPath, "utf8") !== "[]")) {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    assert.equal(readFileSync(dropPath, "utf8"), "[]");
+    assert.equal(dropReads, 0);
+    stopPush(abortId);
+    releaseActive();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(readFileSync(abortPath, "utf8"), JSON.stringify(["paused", "active"]));
+    assert.equal(statSync(abortPath).mtimeMs, abortStamp);
+  } finally {
+    releaseActive();
+    stopPush(dropId);
+    stopPush(abortId);
     setThreadFoldClient();
     resetDeliveryCursorMemory();
     setDeliveryCursorDir(join(homedir(), ".regenic", "crm-delivery-cursors"));

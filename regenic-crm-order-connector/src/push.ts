@@ -23,6 +23,8 @@ import { advanceProject, parseProjectCursor } from "./project-sync";
 import { advanceDelivery, parseOrderCursor } from "./sync";
 import { settleEndedThread } from "./thread-fold";
 
+export type GoneAction = "sync" | "watch" | "drop";
+
 const runs = new Map<string, AbortController>();
 const hosts = new Map<string, ConnectorHost>();
 const tokens = new Map<string, string>();
@@ -350,8 +352,11 @@ export function startDeliveryPush(input: {
   }>;
   pageSize: number;
   keepExternalSubmit?: boolean;
-  /** 离开名单只是还在进行、又不在所选状态时返回 true。这一轮不推进，订单留在已见名单里继续看。 */
-  skipGone?: (orderId: string) => Promise<boolean>;
+  /**
+   * 离开名单之后怎么处理。watch：不推进，留在已见名单里继续看。
+   * drop：不推进，并从已见名单去掉。sync：照常推进。
+   */
+  skipGone?: (orderId: string) => Promise<GoneAction>;
 }): void {
   startLoop({
     installation: input.installation,
@@ -458,7 +463,7 @@ function startLoop(input: {
   list: () => Promise<Array<{ id: string; status?: string }>>;
   skip?: (row: { id: string; status?: string }) => boolean;
   onSkip?: (row: { id: string; status?: string }) => Promise<void>;
-  skipGone?: (orderId: string) => Promise<boolean>;
+  skipGone?: (orderId: string) => Promise<GoneAction>;
   pushOne: (row: { id: string; status?: string }, signal: AbortSignal) => Promise<void>;
 }): void {
   if (runs.has(input.installation.id)) {
@@ -491,9 +496,15 @@ function startLoop(input: {
           takeFresh: () => listFreshSince(input, installationId, current, kept, yielded),
           run: async (row) => {
             try {
-              if (!current.has(row.id) && input.skipGone && await input.skipGone(row.id)) {
-                kept.add(row.id);
-                return;
+              if (!current.has(row.id) && input.skipGone) {
+                const action = await input.skipGone(row.id);
+                if (action === "watch") {
+                  kept.add(row.id);
+                  return;
+                }
+                if (action === "drop") {
+                  return;
+                }
               }
               await input.pushOne(row, abort.signal);
             } catch (error) {
@@ -504,7 +515,7 @@ function startLoop(input: {
             }
           },
         });
-        if (input.onSkip && skipped.length > 0) {
+        if (!abort.signal.aborted && input.onSkip && skipped.length > 0) {
           await runPushQueues({
             fresh: skipped,
             recheck: [],
@@ -520,7 +531,9 @@ function startLoop(input: {
             },
           });
         }
-        saveSeen(installationId, [...kept]);
+        if (!abort.signal.aborted) {
+          saveSeen(installationId, [...kept]);
+        }
       } catch (error) {
         logPush(installationId, "", error);
       }

@@ -222,6 +222,8 @@ export interface DeliveryStore {
   listHeadsByIds(ids: string[], brandIds?: string[], projectIds?: string[]): Promise<OpenOrderHead[]>;
   /** 这些编号里，已经删除或不在交付视图的。还在视图里、只是状态变了的不算。 */
   listOrdersNeedingEnd(ids: string[]): Promise<string[]>;
+  /** 这张订单还在不在所选品牌和项目里。库里没有这张单是 missing。不看交付状态，也不看是否还在交付视图。 */
+  orderBrandProject(id: string, brandIds: string[] | undefined, projectIds: string[]): Promise<"missing" | "in" | "out">;
   readOrder(id: string): Promise<OrderDoc | null>;
   readProject(id: string): Promise<ProjectDoc | null>;
   listMails(order: OrderDoc, query: PageQuery, limit: number): Promise<IdPage<MailDoc>>;
