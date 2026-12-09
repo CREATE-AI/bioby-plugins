@@ -350,7 +350,7 @@ export function startDeliveryPush(input: {
   }>;
   pageSize: number;
   keepExternalSubmit?: boolean;
-  /** 离开名单只是不再符合筛选时返回 true。这一轮不推进，游标和会话保持原样。 */
+  /** 离开名单只是还在进行、又不在所选状态时返回 true。这一轮不推进，订单留在已见名单里继续看。 */
   skipGone?: (orderId: string) => Promise<boolean>;
 }): void {
   startLoop({
@@ -492,6 +492,7 @@ function startLoop(input: {
           run: async (row) => {
             try {
               if (!current.has(row.id) && input.skipGone && await input.skipGone(row.id)) {
+                kept.add(row.id);
                 return;
               }
               await input.pushOne(row, abort.signal);

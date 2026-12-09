@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } = require("node:fs");
 const { homedir, tmpdir } = require("node:os");
 const { join } = require("node:path");
 const test = require("node:test");
@@ -2499,14 +2499,16 @@ test("a new order found during recheck is pushed before the rest", async () => {
   }
 });
 
-test("a status leave is dropped without another sync, a failed hide stays queued", async () => {
+test("a status leave stays watched without another sync, a failed hide stays queued", async () => {
   const dir = mkdtempSync(join(tmpdir(), "crm-push-gone-"));
   setPushStateDir(dir);
   setDeliveryCursorDir(dir);
   resetDeliveryCursorMemory();
   const leaveId = `push-leave-${process.pid}`;
   const hideId = `push-hide-${process.pid}`;
-  writeFileSync(join(dir, `${leaveId}.json`), JSON.stringify(["order-leave"]));
+  const leavePath = join(dir, `${leaveId}.json`);
+  writeFileSync(leavePath, JSON.stringify(["order-leave"]));
+  const leaveStamp = statSync(leavePath).mtimeMs;
   writeFileSync(join(dir, `${hideId}.json`), JSON.stringify(["order-hide"]));
   rememberDeliveryCursor(deliveryCursorKey(hideId, "order-hide"), JSON.stringify({
     ...emptyOrderCursor(),
@@ -2567,12 +2569,12 @@ test("a status leave is dropped without another sync, a failed hide stays queued
     const started = Date.now();
     let left = "";
     let hidden = "";
-    while (Date.now() - started < 2500 && (left !== "[]" || hidden !== "[\"order-hide\"]")) {
+    while (Date.now() - started < 2500 && (statSync(leavePath).mtimeMs === leaveStamp || hidden !== "[\"order-hide\"]")) {
       await new Promise((resolve) => setTimeout(resolve, 40));
-      left = readFileSync(join(dir, `${leaveId}.json`), "utf8");
+      left = readFileSync(leavePath, "utf8");
       hidden = readFileSync(join(dir, `${hideId}.json`), "utf8");
     }
-    assert.equal(left, "[]");
+    assert.equal(left, "[\"order-leave\"]");
     assert.equal(leaveReads, 0);
     assert.equal(hidden, "[\"order-hide\"]");
     assert.notEqual(parseOrderCursor(selectStoredCursor(deliveryCursorKey(hideId, "order-hide"), undefined)).folded, true);
