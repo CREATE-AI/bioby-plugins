@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = require("node:fs");
+const { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { homedir, tmpdir } = require("node:os");
 const { join } = require("node:path");
 const test = require("node:test");
@@ -22,6 +22,7 @@ const {
   selectStoredCursor,
   setDeliveryCursorDir,
   selectionOf,
+  stillOpenOutsideStatus,
 } = require("../dist/driver");
 const { rememberFurtherHistory } = require("../dist/cursor-store");
 const { advanceDelivery, emptyOrderCursor, parseOrderCursor } = require("../dist/sync");
@@ -310,6 +311,29 @@ test("new orders and rechecks share one concurrency limit", async () => {
   assert.equal(peak, 2);
   assert.equal(freshLeft, 0);
   assert.equal(recheckLeft, 0);
+});
+
+test("recheck yields when a new order appears between batches", async () => {
+  const order = [];
+  let polls = 0;
+  await runPushQueues({
+    fresh: ["n0"],
+    recheck: ["r1", "r2", "r3"],
+    gone: ["g1"],
+    concurrency: 1,
+    signal: new AbortController().signal,
+    async takeFresh() {
+      polls += 1;
+      if (polls === 2) {
+        return ["n1", "n2"];
+      }
+      return [];
+    },
+    async run(id) {
+      order.push(id);
+    },
+  });
+  assert.deepEqual(order, ["n0", "r1", "n1", "n2", "r2", "r3", "g1"]);
 });
 
 test("new orders and rechecks use separate lanes", () => {
@@ -2237,6 +2261,56 @@ test("leaving the delivery view stays hidden even when the workflow status is st
   }
 });
 
+test("a missing thread is left alone and a failed hide is tried again", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "crm-fold-retry-"));
+  setDeliveryCursorDir(dir);
+  resetDeliveryCursorMemory();
+  const key = deliveryCursorKey("fold-retry", "order-1");
+  rememberDeliveryCursor(key, JSON.stringify({
+    ...emptyOrderCursor(),
+    stage: "live",
+    ended: true,
+    status: "DELETED",
+    seq: 2,
+  }));
+  setThreadFoldClient({
+    async read() {
+      return { found: false, hidden: false, version: 0 };
+    },
+    async write() {
+      return "failed";
+    },
+  });
+  try {
+    await settleEndedThread("fold-retry", "order-1", undefined);
+    assert.equal(parseOrderCursor(selectStoredCursor(key, undefined)).folded, undefined);
+    setThreadFoldClient({
+      async read() {
+        return { found: true, hidden: false, version: 1 };
+      },
+      async write() {
+        return "failed";
+      },
+    });
+    await assert.rejects(() => settleEndedThread("fold-retry", "order-1", undefined), /会话显示没有改成/);
+    assert.notEqual(parseOrderCursor(selectStoredCursor(key, undefined)).folded, true);
+  } finally {
+    setThreadFoldClient();
+    resetDeliveryCursorMemory();
+    setDeliveryCursorDir(join(homedir(), ".regenic", "crm-delivery-cursors"));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an order still in the delivery view is outside the selected statuses only when its status is not selected", () => {
+  const selected = ["FOLLOWING", "NEGOTIATING", "BARGAINING"];
+  assert.equal(stillOpenOutsideStatus(order({ status: "等待地址" }), selected), true);
+  assert.equal(stillOpenOutsideStatus(order({ status: "BARGAINING" }), selected), false);
+  assert.equal(stillOpenOutsideStatus(order({ status: "WAITING_ADDRESS", inDeliveryView: false }), selected), false);
+  assert.equal(stillOpenOutsideStatus(order({ status: "WAITING_ADDRESS", isDeleted: true }), selected), false);
+  assert.equal(stillOpenOutsideStatus(null, selected), false);
+});
+
 test("collection records are written, revised, and removed with the order", async () => {
   const row = {
     customerRecordId: "cust-1",
@@ -2327,6 +2401,172 @@ test("an already ended order still writes collection records", async () => {
   const created = synced.records.find((record) => String(record.external_id).includes(":collect-"));
   assert.equal(created.operation, "create");
   assert.match(recordText(created), /回款金额：3000/);
+});
+
+test("a new order found during recheck is pushed before the rest", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "crm-push-yield-"));
+  setPushStateDir(dir);
+  setDeliveryCursorDir(dir);
+  resetDeliveryCursorMemory();
+  resetPushState();
+  const id = `push-yield-${process.pid}`;
+  rememberPushedIds("crm-delivery", ["r1", "r2"]);
+  const read = [];
+  let lists = 0;
+  setThreadFoldClient({
+    async read() {
+      return { found: false, hidden: false, version: 0 };
+    },
+    async write() {
+      return "ok";
+    },
+  });
+  rememberPushHost(id, {
+    push: async (_installation, batch) => ({
+      installation_id: id,
+      stream_key: batch.stream_key,
+      batch_id: batch.batch_id,
+      accepted_count: batch.events.length,
+      duplicate_count: 0,
+      quarantined_count: 0,
+      retryable_count: 0,
+      records: [],
+    }),
+  });
+  startDeliveryPush({
+    installation: {
+      id,
+      org_id: "local-owner",
+      connector_type: "crm-delivery-sync",
+      status: "enabled",
+      config: {},
+      created_at: "2026-11-20T00:00:00.000Z",
+      updated_at: "v1",
+    },
+    intervalMs: 60_000,
+    concurrency: 1,
+    pageSize: 1,
+    listHeads: async () => {
+      lists += 1;
+      const rows = [
+        { id: "r1", status: "FOLLOWING" },
+        { id: "r2", status: "FOLLOWING" },
+      ];
+      if (lists >= 3) {
+        rows.push({ id: "n1", status: "FOLLOWING" });
+      }
+      return rows;
+    },
+    readOrder: async (orderId) => {
+      read.push(orderId);
+      return { order: null, project: null, store: emptyStore() };
+    },
+  });
+  try {
+    const started = Date.now();
+    while (!read.includes("r2") && Date.now() - started < 3000) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.deepEqual(read, ["r1", "n1", "r2"]);
+  } finally {
+    stopPush(id);
+    setThreadFoldClient();
+    resetDeliveryCursorMemory();
+    setDeliveryCursorDir(join(homedir(), ".regenic", "crm-delivery-cursors"));
+    setPushStateDir();
+    resetPushState();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a status leave is dropped without another sync, a failed hide stays queued", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "crm-push-gone-"));
+  setPushStateDir(dir);
+  setDeliveryCursorDir(dir);
+  resetDeliveryCursorMemory();
+  const leaveId = `push-leave-${process.pid}`;
+  const hideId = `push-hide-${process.pid}`;
+  writeFileSync(join(dir, `${leaveId}.json`), JSON.stringify(["order-leave"]));
+  writeFileSync(join(dir, `${hideId}.json`), JSON.stringify(["order-hide"]));
+  rememberDeliveryCursor(deliveryCursorKey(hideId, "order-hide"), JSON.stringify({
+    ...emptyOrderCursor(),
+    stage: "live",
+    ended: true,
+    status: "DELETED",
+    seq: 1,
+  }));
+  let leaveReads = 0;
+  setThreadFoldClient({
+    async read() {
+      return { found: true, hidden: false, version: 1 };
+    },
+    async write() {
+      return "failed";
+    },
+  });
+  rememberPushHost(hideId, {
+    push: async (_installation, batch) => ({
+      installation_id: hideId,
+      stream_key: batch.stream_key,
+      batch_id: batch.batch_id,
+      accepted_count: batch.events.length,
+      duplicate_count: 0,
+      quarantined_count: 0,
+      retryable_count: 0,
+      records: [],
+    }),
+  });
+  const installation = {
+    org_id: "local-owner",
+    connector_type: "crm-delivery-sync",
+    status: "enabled",
+    config: {},
+    created_at: "2026-11-20T00:00:00.000Z",
+  };
+  startDeliveryPush({
+    installation: { ...installation, id: leaveId },
+    intervalMs: 60_000,
+    concurrency: 1,
+    pageSize: 1,
+    listHeads: async () => [],
+    readOrder: async () => {
+      leaveReads += 1;
+      return { order: null, project: null, store: emptyStore() };
+    },
+    skipGone: async () => true,
+  });
+  startDeliveryPush({
+    installation: { ...installation, id: hideId },
+    intervalMs: 60_000,
+    concurrency: 1,
+    pageSize: 1,
+    listHeads: async () => [],
+    readOrder: async () => ({ order: null, project: null, store: emptyStore() }),
+  });
+  try {
+    const started = Date.now();
+    let left = "";
+    let hidden = "";
+    while (Date.now() - started < 2500 && (left !== "[]" || hidden !== "[\"order-hide\"]")) {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      left = readFileSync(join(dir, `${leaveId}.json`), "utf8");
+      hidden = readFileSync(join(dir, `${hideId}.json`), "utf8");
+    }
+    assert.equal(left, "[]");
+    assert.equal(leaveReads, 0);
+    assert.equal(hidden, "[\"order-hide\"]");
+    assert.notEqual(parseOrderCursor(selectStoredCursor(deliveryCursorKey(hideId, "order-hide"), undefined)).folded, true);
+  } finally {
+    stopPush(leaveId);
+    stopPush(hideId);
+    forgetPushHost(hideId);
+    setThreadFoldClient();
+    resetDeliveryCursorMemory();
+    setDeliveryCursorDir(join(homedir(), ".regenic", "crm-delivery-cursors"));
+    setPushStateDir();
+    resetPushState();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("ended orders stay in the push loop", async () => {

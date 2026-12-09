@@ -571,6 +571,13 @@ function deliveryPushInput(
     concurrency: concurrencyOf(installation),
     pageSize: ORDER_PAGE_SIZE,
     keepExternalSubmit: selectionOf(installation.config) === "after_external",
+    skipGone: async (orderId: string) => {
+      if (selectionOf(installation.config) !== "status") {
+        return false;
+      }
+      const order = await (await open()).readOrder(orderId);
+      return stillOpenOutsideStatus(order, statusCodesOf(installation.config));
+    },
     listHeads: async () => {
       const brands = brandQueryIds(installation.config);
       if (brands && brands.length === 0) {
@@ -727,6 +734,18 @@ function recentOf(config: Record<string, unknown>): number {
 
 function orderIdsOf(config: Record<string, unknown>): string[] {
   return csvList(config.order_ids);
+}
+
+/** 还在交付视图里、只是当前状态不在所选范围。这种离开名单不算结束。 */
+export function stillOpenOutsideStatus(
+  order: { status?: string; isDeleted?: boolean; inDeliveryView?: boolean } | null,
+  selected: readonly string[],
+): boolean {
+  if (!order || order.isDeleted === true || order.inDeliveryView !== true) {
+    return false;
+  }
+  const code = statusCode(order.status);
+  return !code || !selected.includes(code);
 }
 
 function statusCodesOf(config: Record<string, unknown>): string[] {

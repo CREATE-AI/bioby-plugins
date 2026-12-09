@@ -35,47 +35,44 @@ export async function settleEndedThread(
   orderId: string,
   status: string | undefined,
 ): Promise<void> {
-  try {
-    const key = deliveryCursorKey(installationId, orderId);
-    const cursor = parseOrderCursor(selectStoredCursor(key, undefined));
-    const id = threadId(orderId);
-    if (cursor.ended === true && (cursor.status === "NOT_IN_DELIVERY_VIEW" || cursor.status === "DELETED")) {
-      if (cursor.folded) {
-        return;
-      }
-      if (!(await hideThread(id))) {
-        return;
-      }
-      cursor.folded = true;
-      rememberDeliveryCursor(key, JSON.stringify(cursor));
+  const key = deliveryCursorKey(installationId, orderId);
+  const cursor = parseOrderCursor(selectStoredCursor(key, undefined));
+  const id = threadId(orderId);
+  if (cursor.ended === true && (cursor.status === "NOT_IN_DELIVERY_VIEW" || cursor.status === "DELETED")) {
+    if (cursor.folded) {
       return;
     }
-    if (!status) {
+    if (!(await hideThread(id))) {
       return;
     }
-    if (isEndedStatus(status) && cursor.ended === true && cursor.status === status) {
-      if (cursor.folded) {
-        return;
-      }
-      if (!(await hideThread(id))) {
-        return;
-      }
-      cursor.folded = true;
-      rememberDeliveryCursor(key, JSON.stringify(cursor));
+    cursor.folded = true;
+    rememberDeliveryCursor(key, JSON.stringify(cursor));
+    return;
+  }
+  if (!status) {
+    return;
+  }
+  if (isEndedStatus(status) && cursor.ended === true && cursor.status === status) {
+    if (cursor.folded) {
       return;
     }
-    if (!isEndedStatus(status) && cursor.folded) {
-      if (!(await showThread(id))) {
-        return;
-      }
-      cursor.folded = false;
-      rememberDeliveryCursor(key, JSON.stringify(cursor));
+    if (!(await hideThread(id))) {
+      return;
     }
-  } catch {
-    // 这一轮没改成，下一轮再试。
+    cursor.folded = true;
+    rememberDeliveryCursor(key, JSON.stringify(cursor));
+    return;
+  }
+  if (!isEndedStatus(status) && cursor.folded) {
+    if (!(await showThread(id))) {
+      return;
+    }
+    cursor.folded = false;
+    rememberDeliveryCursor(key, JSON.stringify(cursor));
   }
 }
 
+/** 会话不在时返回 false。写入失败则抛出，调用方把离开名单的订单留到下一轮。 */
 async function hideThread(id: string): Promise<boolean> {
   return setHidden(id, true);
 }
@@ -103,7 +100,10 @@ async function setHidden(id: string, hidden: boolean): Promise<boolean> {
     }
     result = await foldClient().write(id, hidden, again.version);
   }
-  return result === "ok";
+  if (result !== "ok") {
+    throw new Error("会话显示没有改成");
+  }
+  return true;
 }
 
 const httpThreadFoldClient: ThreadFoldClient = {
@@ -114,7 +114,7 @@ const httpThreadFoldClient: ThreadFoldClient = {
     );
     if (!response.ok) {
       await response.text().catch(() => "");
-      return { found: false, hidden: false, version: 0 };
+      throw new Error("会话列表没有读到");
     }
     const body = await response.json() as unknown;
     const item = Array.isArray(body) ? body[0] : undefined;

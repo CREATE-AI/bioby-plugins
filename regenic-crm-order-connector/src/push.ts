@@ -153,6 +153,21 @@ function notePushList(installationId: string, ids: string[], source: string): vo
   });
 }
 
+/** 复查中途发现的订单补进进度。这一轮已经记下的条数留着。 */
+function noteDiscovered(installationId: string, ids: readonly string[], source: string): void {
+  const current = loadProgress(installationId);
+  const discoveredIds = [...new Set([...current.discoveredIds, ...ids])];
+  const alreadyPushed = pushedIds(source);
+  saveProgress(installationId, {
+    ...current,
+    discoveredIds,
+    steadyIds: discoveredIds.filter((id) => alreadyPushed.has(id)),
+    running: true,
+    updatedAt: new Date().toISOString(),
+    source,
+  });
+}
+
 /** 记下已经写进会话的订单。本机文件为准，不再去读内核的 thread_heads。 */
 export function rememberPushedIds(source: string, ids: readonly string[]): void {
   const current = pushedIds(source);
@@ -335,6 +350,8 @@ export function startDeliveryPush(input: {
   }>;
   pageSize: number;
   keepExternalSubmit?: boolean;
+  /** 离开名单只是不再符合筛选时返回 true。这一轮不推进，游标和会话保持原样。 */
+  skipGone?: (orderId: string) => Promise<boolean>;
 }): void {
   startLoop({
     installation: input.installation,
@@ -342,6 +359,7 @@ export function startDeliveryPush(input: {
     concurrency: input.concurrency,
     source: SOURCE,
     list: input.listHeads,
+    skipGone: input.skipGone,
     pushOne: async (row, signal) => {
       await pushPages({
         installation: input.installation,
@@ -442,6 +460,7 @@ function startLoop(input: {
   list: () => Promise<Array<{ id: string; status?: string }>>;
   skip?: (row: { id: string; status?: string }) => boolean;
   onSkip?: (row: { id: string; status?: string }) => Promise<void>;
+  skipGone?: (orderId: string) => Promise<boolean>;
   pushOne: (row: { id: string; status?: string }, signal: AbortSignal) => Promise<void>;
 }): void {
   if (runs.has(input.installation.id)) {
@@ -464,14 +483,19 @@ function startLoop(input: {
         const skipped = input.onSkip ? heads.filter((row) => input.skip?.(row) === true) : [];
         const active = heads.filter((row) => !input.skip?.(row));
         const lanes = splitPushLanes(active, pushedIds(input.source));
+        const yielded = new Set(lanes.fresh.map((row) => row.id));
         await runPushQueues({
           fresh: lanes.fresh,
           recheck: lanes.recheck,
           gone,
           concurrency: input.concurrency,
           signal: abort.signal,
+          takeFresh: () => listFreshSince(input, installationId, current, kept, yielded),
           run: async (row) => {
             try {
+              if (!current.has(row.id) && input.skipGone && await input.skipGone(row.id)) {
+                return;
+              }
               await input.pushOne(row, abort.signal);
             } catch (error) {
               if (!current.has(row.id)) {
@@ -629,7 +653,10 @@ function headerValue(headers: WebhookRequest["headers"], name: string): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-/** 新订单、复查、已离开名单的订单共用一个并发上限，按这个顺序各跑完再跑下一拨。 */
+/**
+ * 新订单、复查、已离开名单的订单共用一个并发上限，按这个顺序各跑完再跑下一拨。
+ * 每一批复查之前先调用 takeFresh，最后一批之后再调用一次。有新订单就先推完，再继续剩下的复查。
+ */
 export async function runPushQueues<T>(input: {
   fresh: readonly T[];
   recheck: readonly T[];
@@ -637,11 +664,75 @@ export async function runPushQueues<T>(input: {
   concurrency: number;
   signal: AbortSignal;
   run: (row: T) => Promise<void>;
+  takeFresh?: () => Promise<readonly T[]>;
 }): Promise<void> {
   const width = Math.max(1, input.concurrency);
   await runPool(input.fresh, width, input.signal, input.run);
-  await runPool(input.recheck, width, input.signal, input.run);
+  await runRecheck(input.recheck, width, input.signal, input.run, input.takeFresh);
   await runPool(input.gone, width, input.signal, input.run);
+}
+
+async function runRecheck<T>(
+  rows: readonly T[],
+  width: number,
+  signal: AbortSignal,
+  run: (row: T) => Promise<void>,
+  takeFresh?: () => Promise<readonly T[]>,
+): Promise<void> {
+  if (!takeFresh) {
+    await runPool(rows, width, signal, run);
+    return;
+  }
+  let index = 0;
+  while (index < rows.length && !signal.aborted) {
+    await runPool(await freshNow(takeFresh), width, signal, run);
+    const batch = rows.slice(index, index + width);
+    index += batch.length;
+    await runPool(batch, width, signal, run);
+  }
+  if (!signal.aborted) {
+    await runPool(await freshNow(takeFresh), width, signal, run);
+  }
+}
+
+async function freshNow<T>(takeFresh: () => Promise<readonly T[]>): Promise<readonly T[]> {
+  try {
+    return await takeFresh();
+  } catch {
+    return [];
+  }
+}
+
+async function listFreshSince(
+  input: {
+    source: string;
+    list: () => Promise<Array<{ id: string; status?: string }>>;
+    skip?: (row: { id: string; status?: string }) => boolean;
+    onSkip?: (row: { id: string; status?: string }) => Promise<void>;
+  },
+  installationId: string,
+  current: Set<string>,
+  kept: Set<string>,
+  yielded: Set<string>,
+): Promise<Array<{ id: string; status?: string }>> {
+  let latest: Array<{ id: string; status?: string }>;
+  try {
+    latest = await input.list();
+  } catch (error) {
+    logPush(installationId, "", error);
+    return [];
+  }
+  const activeNow = input.onSkip ? latest.filter((row) => input.skip?.(row) !== true) : latest;
+  const found = splitPushLanes(activeNow, pushedIds(input.source)).fresh.filter((row) => !yielded.has(row.id));
+  for (const row of found) {
+    yielded.add(row.id);
+    current.add(row.id);
+    kept.add(row.id);
+  }
+  if (found.length > 0) {
+    noteDiscovered(installationId, latest.map((row) => row.id), input.source);
+  }
+  return found;
 }
 
 async function runPool<T>(
