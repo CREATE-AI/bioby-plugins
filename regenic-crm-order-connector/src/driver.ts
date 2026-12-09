@@ -39,7 +39,7 @@ import {
   subjectCatalog as deliverySubjectCatalog,
   threadId,
 } from "./locators";
-import { ALL_SCOPE, allBrandChoice, brandIdsOf, brandQueryIds, pageChoices, projectIdsOf, projectQueryIds, uniqueStrings, wantsEveryBrand, wantsEveryProject } from "./brands";
+import { ALL_SCOPE, allBrandChoice, brandIdsOf, brandQueryIds, pageChoices, projectIdsOf, projectQueryIds, selectsAll, uniqueStrings, wantsEveryBrand, wantsEveryProject } from "./brands";
 import { listBrandChoices, listBrandChoicesByIds, listChooserHeads, listOrderHeadsByIds, listProjectChoices, listProjectChoicesByIds, mongoStore } from "./mongo-store";
 import { bindPushWebhook, clearPushArmed, forgetPushHost, kickPush, markPushArmed, pushArmed, readPushProgress, rememberPushHost, startDeliveryPush, stopPush, type GoneAction } from "./push";
 import type { DeliveryStore, OpenOrderHead } from "./model";
@@ -137,7 +137,7 @@ export const crmDeliverySyncDriver: ChannelDriver = {
               memory: state,
               // 指定状态：未选的进行中状态留在目录里。
               // 最新、自选、全部：还开着的订单离开名单不卡住目录。
-              // 已外提以后：还在提报视图、交付状态没结束的，同样不卡住。推送不会给它写结束。
+              // 已外提以后：提报状态仍是审核中的，同样不卡住。推送不会给它写结束。
               // 已结束、删除、两个视图都离开、或库里没有的，都要等结束步骤写完。
               needsEnd: mode === "status"
                 ? (missing) => ordersAwaitingEnd(store, installation.config, missing, state)
@@ -272,7 +272,7 @@ export const crmDeliverySyncDriver: ChannelDriver = {
           required: false,
           multiple: true,
           dynamic_options: true,
-          options_depends_on: ["mongo_uri", "mongo_db"],
+          options_depends_on: ["mongo_uri", "mongo_db", "brand_ids"],
           option_labels_key: "brand_names",
           placeholder: "field.brands.placeholder",
         },
@@ -286,7 +286,7 @@ export const crmDeliverySyncDriver: ChannelDriver = {
           required: false,
           multiple: true,
           dynamic_options: true,
-          options_depends_on: ["mongo_uri", "mongo_db", "brand_ids"],
+          options_depends_on: ["mongo_uri", "mongo_db", "brand_ids", "project_ids"],
           option_labels_key: "project_names",
           placeholder: "field.projects.placeholder",
         },
@@ -397,6 +397,9 @@ export const crmDeliverySyncDriver: ChannelDriver = {
     try {
       if (field === "brand_ids") {
         const selected = await savedChoiceIds(env, values, "brand_ids", CONNECTOR_TYPE);
+        if (selectsAll(selected)) {
+          return { options: [allChoice("brands")] };
+        }
         const listed = [allChoice("brands"), ...await cachedBrandOptions(saved)];
         return pageChoices(
           await withMissingBrands(saved, listed, selected),
@@ -406,9 +409,13 @@ export const crmDeliverySyncDriver: ChannelDriver = {
       if (field === "project_ids") {
         const brands = brandQueryIds(scopeOf(values));
         const selected = await savedChoiceIds(env, values, "project_ids", CONNECTOR_TYPE);
-        const listed = brands && brands.length === 0
-          ? []
-          : [allChoice("projects"), ...await cachedProjectOptions(saved, brands)];
+        if (brands && brands.length === 0) {
+          return { options: [] };
+        }
+        if (selectsAll(selected)) {
+          return { options: [allChoice("projects")] };
+        }
+        const listed = [allChoice("projects"), ...await cachedProjectOptions(saved, brands)];
         return pageChoices(
           await withMissingProjects(saved, listed, selected),
           query, cursor, limit, selected,
@@ -798,7 +805,7 @@ async function classifyLeft(
 
 /**
  * 还开着的订单离开名单不挡目录。要写结束的才留下等。
- * 已外提以后，还在提报视图里的订单推送会继续开着，交付状态没结束就不挡。
+ * 已外提以后，提报状态仍是审核中的订单推送会继续开着，交付状态没结束就不挡。
  */
 export function orderBlocksDirectory(
   order: { status?: string; isDeleted?: boolean; inDeliveryView?: boolean; inExternalSubmit?: boolean } | null,

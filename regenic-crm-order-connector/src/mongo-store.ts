@@ -161,7 +161,7 @@ export function mongoStore(uri: string, dbName: string, concurrency?: number): D
             status: stringOf(workflow?.status),
             isDeleted: row.isDeleted === true,
             inDeliveryView: asRecord(row.viewFlags)?.inDeliveryView === true,
-            inExternalSubmit: asRecord(row.viewFlags)?.inSubmitView === true,
+            inExternalSubmit: orderInExternalSubmit(row),
           },
         };
       });
@@ -328,6 +328,7 @@ const ORDER_LEAVE_FIELDS = {
   isDeleted: 1,
   "viewFlags.inDeliveryView": 1,
   "viewFlags.inSubmitView": 1,
+  "submitWorkflow.status": 1,
   "selectedWorkflow.status": 1,
 };
 
@@ -915,8 +916,7 @@ function mapOrder(row: Document): OrderDoc {
     awaitingCustomerFeedbackAt: iso(workflow?.awaitingCustomerFeedbackAt),
     awaitingCustomerFeedbackBy: stringOf(workflow?.awaitingCustomerFeedbackByUserName),
     inDeliveryView: asRecord(row.viewFlags)?.inDeliveryView === true,
-    inExternalSubmit: asRecord(row.viewFlags)?.inSubmitView === true
-      && stringOf(asRecord(row.submitWorkflow)?.status) === "REVIEWING",
+    inExternalSubmit: orderInExternalSubmit(row),
     scriptLink: stringOf(workflow?.finalScriptLink),
     publishLinks: stringsOf(workflow?.publishLinks).length > 0
       ? stringsOf(workflow?.publishLinks)
@@ -1161,4 +1161,10 @@ function iso(value: unknown): string | undefined {
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : undefined;
+}
+
+/** 和推送读订单时同一条规则：人在提报视图里，并且提报状态仍是审核中。 */
+export function orderInExternalSubmit(row: { viewFlags?: unknown; submitWorkflow?: unknown }): boolean {
+  return asRecord(row.viewFlags)?.inSubmitView === true
+    && stringOf(asRecord(row.submitWorkflow)?.status) === "REVIEWING";
 }

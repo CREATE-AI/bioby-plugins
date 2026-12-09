@@ -5,6 +5,7 @@ const { join } = require("node:path");
 const test = require("node:test");
 const { conversationId } = require("@regenic/domain");
 const { BSON } = require("mongodb");
+const { orderInExternalSubmit } = require("../dist/mongo-store");
 const {
   deliveryDirectoryState,
   freshDirectoryMemory,
@@ -645,11 +646,11 @@ test("install rejects a bad Mongo URI and keeps the secret field for the host to
     "group.advanced",
   ]);
   const brands = catalog.fields.find((field) => field.key === "brand_ids");
-  assert.deepEqual(brands.options_depends_on, ["mongo_uri", "mongo_db"]);
+  assert.deepEqual(brands.options_depends_on, ["mongo_uri", "mongo_db", "brand_ids"]);
   assert.equal(brands.visible_when, undefined);
   const projects = catalog.fields.find((field) => field.key === "project_ids");
   assert.equal(projects.widget, "multi_select");
-  assert.deepEqual(projects.options_depends_on, ["mongo_uri", "mongo_db", "brand_ids"]);
+  assert.deepEqual(projects.options_depends_on, ["mongo_uri", "mongo_db", "brand_ids", "project_ids"]);
   assert.equal(projects.visible_when, undefined);
   assert.equal(projects.required, false);
   const selection = catalog.fields.find((field) => field.key === "selection");
@@ -918,7 +919,15 @@ test("an open order leaving the recent list does not hold the directory", async 
   assert.equal(held.complete, false);
 });
 
-test("an order still in the submit view does not hold the after-external directory", async () => {
+test("an order still reviewing in the submit view does not hold the after-external directory", async () => {
+  assert.equal(orderInExternalSubmit({
+    viewFlags: { inSubmitView: true },
+    submitWorkflow: { status: "REVIEWING" },
+  }), true);
+  assert.equal(orderInExternalSubmit({
+    viewFlags: { inSubmitView: true },
+    submitWorkflow: { status: "APPROVED" },
+  }), false);
   const reviewing = { status: "FOLLOWING", inDeliveryView: false, inExternalSubmit: true, isDeleted: false };
   const endedSubmit = { status: "ABANDONED", inDeliveryView: false, inExternalSubmit: true, isDeleted: false };
   const leftBoth = { status: "FOLLOWING", inDeliveryView: false, inExternalSubmit: false, isDeleted: false };
@@ -949,6 +958,18 @@ test("an order still in the submit view does not hold the after-external directo
   });
   assert.equal(released.complete, true);
   assert.deepEqual(memory.previousIds, ["stay"]);
+  const waiting = freshDirectoryMemory(0);
+  waiting.previousIds = ["stay", "left"];
+  const held = await listDirectoryPage({
+    cursor: JSON.stringify({ v: 2, afterId: null, seen: [], emitted: [], scanDone: false }),
+    concurrency: 10,
+    now: 5_000,
+    memory: waiting,
+    restartWaitMs: 1_000,
+    listOpenIds: async () => [{ id: "stay", nickname: "小明" }],
+    needsEnd: (missing) => ordersBlockingDirectory(store, missing, true),
+  });
+  assert.equal(held.complete, false);
 });
 
 test("a retained order keeps its thread title on the next page", async () => {
