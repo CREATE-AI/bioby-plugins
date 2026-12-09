@@ -73,6 +73,8 @@ export async function listDirectoryPage<T extends DirectoryHead = OpenOrderHead>
   kind?: string;
   /** 掉出名单的会话里，哪些要先写结束再放手。默认全部都要。 */
   needsEnd?: (missing: string[]) => Promise<string[]>;
+  /** 扫描结束后，这些离开名单的会话仍留在目录里，避免内核清掉游标。 */
+  retain?: (missing: string[]) => Promise<string[]>;
 }): Promise<SyncDirectoryPage> {
   const state = input.memory ?? memory;
   const waitMs = input.restartWaitMs ?? RESTART_WAIT_MS;
@@ -89,11 +91,20 @@ export async function listDirectoryPage<T extends DirectoryHead = OpenOrderHead>
       if (!cursor.seen.includes(row.id)) {
         cursor.seen.push(row.id);
       }
+      state.endWritten.delete(row.id);
       labels.set(row.id, labelOf(row));
     }
     const last = page[page.length - 1];
     cursor.afterId = last ? last.id : cursor.afterId;
     cursor.scanDone = page.length < limit;
+    if (cursor.scanDone && input.retain && state.previousIds) {
+      const absent = state.previousIds.filter((id) => !cursor.seen.includes(id));
+      for (const id of await input.retain(absent)) {
+        if (!cursor.seen.includes(id)) {
+          cursor.seen.push(id);
+        }
+      }
+    }
   }
 
   const members: SyncDirectoryMember[] = [];

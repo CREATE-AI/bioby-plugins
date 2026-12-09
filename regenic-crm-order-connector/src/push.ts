@@ -17,6 +17,7 @@ import {
   type WebhookRequest,
 } from "@regenic/domain";
 import { deliveryCursorKey, rememberDeliveryCursor, selectStoredCursor } from "./cursor-store";
+import { markDeliveryEndWritten } from "./directory";
 import { PROJECT_SOURCE, SOURCE, projectStreamKey, streamKey } from "./locators";
 import type { DeliveryStore, OrderDoc, ProjectDoc, ProjectInfoDoc, ProjectStore } from "./model";
 import { advanceProject, parseProjectCursor } from "./project-sync";
@@ -551,7 +552,7 @@ async function pushPages<T>(input: {
   streamKey: string;
   cursorKey: string;
   parse: (raw: string | undefined) => T;
-  advance: (cursor: T) => Promise<{ records: IngestRecord[]; cursor: T; hasMore: boolean }>;
+  advance: (cursor: T) => Promise<{ records: IngestRecord[]; cursor: T; hasMore: boolean; wroteEnd?: boolean }>;
 }): Promise<void> {
   let raw = selectStoredCursor(input.cursorKey, undefined);
   while (!input.signal.aborted) {
@@ -565,6 +566,9 @@ async function pushPages<T>(input: {
     }
     const next = JSON.stringify(advanced.cursor);
     rememberDeliveryCursor(input.cursorKey, next);
+    if (advanced.wroteEnd && !advanced.hasMore) {
+      markDeliveryEndWritten(input.pushedId);
+    }
     raw = next;
     if (!advanced.hasMore) {
       return;

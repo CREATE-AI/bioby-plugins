@@ -22,6 +22,8 @@ const {
   selectStoredCursor,
   setDeliveryCursorDir,
   goneAction,
+  keepInDirectory,
+  orderNeedsClose,
   selectionOf,
   stillOpenOutsideStatus,
 } = require("../dist/driver");
@@ -808,6 +810,49 @@ test("a deleted order holds the directory until the end step is written", async 
   });
   assert.equal(done.complete, true);
   assert.deepEqual(memory.previousIds, ["stay"]);
+});
+
+test("a paused order stays in the directory and a finished end can leave", async () => {
+  const memory = freshDirectoryMemory(0);
+  memory.previousIds = ["stay", "paused", "ended"];
+  memory.endWritten.add("stay");
+  const cursor = JSON.stringify({
+    v: 2,
+    afterId: null,
+    seen: [],
+    emitted: [],
+    scanDone: false,
+  });
+  const held = await listDirectoryPage({
+    cursor,
+    concurrency: 10,
+    now: 5_000,
+    memory,
+    restartWaitMs: 1_000,
+    listOpenIds: async () => [{ id: "stay", nickname: "小明" }],
+    retain: async (missing) => missing.filter((id) => id === "paused" || id === "ended"),
+  });
+  assert.equal(held.complete, true);
+  assert.equal(memory.endWritten.has("stay"), false);
+  assert.deepEqual(memory.previousIds, ["stay", "paused", "ended"]);
+  const released = await listDirectoryPage({
+    cursor: JSON.stringify({
+      v: 2,
+      afterId: null,
+      seen: [],
+      emitted: [],
+      scanDone: false,
+    }),
+    concurrency: 10,
+    now: 5_000,
+    memory,
+    restartWaitMs: 1_000,
+    listOpenIds: async () => [{ id: "stay", nickname: "小明" }],
+    retain: async (missing) => missing.filter((id) => id === "paused"),
+    needsEnd: async () => [],
+  });
+  assert.equal(released.complete, true);
+  assert.deepEqual(memory.previousIds, ["stay", "paused"]);
 });
 
 test("an externally submitted order stays open only for that scope", async () => {
@@ -2339,6 +2384,15 @@ test("an order still in the delivery view is outside the selected statuses only 
   assert.equal(goneAction({ selection: "status", brandIds: [], scope: "in", order: following, selected }), "drop");
   assert.equal(goneAction({ selection: "status", brandIds: ["b1"], scope: "missing", order: null, selected }), "sync");
   assert.equal(goneAction({ selection: "all", brandIds: ["b1"], scope: "out", order: following, selected }), "sync");
+  assert.equal(orderNeedsClose(order({ status: "ABANDONED" })), true);
+  assert.equal(orderNeedsClose(order({ status: "等待地址" })), false);
+  assert.equal(orderNeedsClose(null), true);
+  assert.equal(keepInDirectory({ action: "watch", order: open, endWritten: false }), true);
+  assert.equal(keepInDirectory({ action: "watch", order: open, endWritten: true }), true);
+  assert.equal(keepInDirectory({ action: "sync", order: order({ status: "ABANDONED" }), endWritten: false }), true);
+  assert.equal(keepInDirectory({ action: "sync", order: order({ status: "ABANDONED" }), endWritten: true }), false);
+  assert.equal(keepInDirectory({ action: "drop", order: following, endWritten: false }), false);
+  assert.equal(keepInDirectory({ action: "sync", order: following, endWritten: false }), false);
 });
 
 test("collection records are written, revised, and removed with the order", async () => {

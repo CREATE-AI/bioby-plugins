@@ -18,6 +18,7 @@ import {
 } from "./cursor-store";
 import { refreshInstallationsFromKernel, rememberedInstallation } from "./installation-snapshot";
 import {
+  directoryMemory,
   listDirectoryPage,
   markDeliveryEndWritten,
   pageSelectedHeads,
@@ -128,9 +129,13 @@ export const crmDeliverySyncDriver: ChannelDriver = {
             cursor,
             concurrency: concurrencyOf(installation),
             now: Date.now(),
-            // 只是换成别的交付状态，会话没有结束，不用等结束标记，否则新进入这些状态的订单加不进来。
-            // 删除或离开交付视图的仍要等结束步骤写完，避免游标被清掉。
-            needsEnd: mode === "status" ? (missing) => store.listOrdersNeedingEnd(missing) : undefined,
+            // 未选的进行中状态留在目录里，不等结束步骤。已结束、删除或离开视图的，要等结束步骤写完。
+            needsEnd: mode === "status"
+              ? (missing) => ordersAwaitingEnd(store, installation.config, missing)
+              : undefined,
+            retain: mode === "status"
+              ? (missing) => ordersToRetain(store, installation.config, missing)
+              : undefined,
             listOpenIds: async (afterId, limit) => {
               if (mode === "all" || mode === "after_external" || mode === "status") {
                 return store.listOpenIds(
@@ -748,6 +753,89 @@ function recentOf(config: Record<string, unknown>): number {
 
 function orderIdsOf(config: Record<string, unknown>): string[] {
   return csvList(config.order_ids);
+}
+
+/** 库里没有、已删除、离开交付视图，或交付状态已经结束。这种要写结束步骤。 */
+export function orderNeedsClose(
+  order: { status?: string; isDeleted?: boolean; inDeliveryView?: boolean } | null,
+): boolean {
+  if (!order || order.isDeleted === true || order.inDeliveryView !== true) {
+    return true;
+  }
+  return isEndedStatus(order.status);
+}
+
+/** 离开名单后是否还留在目录里。结束标记已经写过的，不再留下。 */
+export function keepInDirectory(input: {
+  action: GoneAction;
+  order: { status?: string; isDeleted?: boolean; inDeliveryView?: boolean } | null;
+  endWritten: boolean;
+}): boolean {
+  if (input.action === "watch") {
+    return true;
+  }
+  if (input.action !== "sync" || input.endWritten) {
+    return false;
+  }
+  return orderNeedsClose(input.order);
+}
+
+async function classifyLeft(
+  store: DeliveryStore,
+  config: Record<string, unknown>,
+  ids: string[],
+): Promise<Array<{ id: string; action: GoneAction; order: { status?: string; isDeleted?: boolean; inDeliveryView?: boolean } | null }>> {
+  const brands = brandQueryIds(config);
+  if (brands && brands.length === 0) {
+    return [];
+  }
+  const selected = statusCodesOf(config);
+  const projects = projectQueryIds(config);
+  const rows = [];
+  for (const id of ids) {
+    const scope = await store.orderBrandProject(id, brands, projects);
+    if (scope === "out") {
+      continue;
+    }
+    const order = scope === "missing" ? null : await store.readOrder(id);
+    rows.push({
+      id,
+      order,
+      action: goneAction({
+        selection: "status",
+        brandIds: brands,
+        scope,
+        order,
+        selected,
+      }),
+    });
+  }
+  return rows;
+}
+
+async function ordersToRetain(store: DeliveryStore, config: Record<string, unknown>, ids: string[]): Promise<string[]> {
+  const endWritten = directoryMemory().endWritten;
+  const retained: string[] = [];
+  for (const row of await classifyLeft(store, config, ids)) {
+    if (row.action === "watch") {
+      endWritten.delete(row.id);
+    }
+    if (keepInDirectory({ action: row.action, order: row.order, endWritten: endWritten.has(row.id) })) {
+      retained.push(row.id);
+    }
+  }
+  return retained;
+}
+
+async function ordersAwaitingEnd(store: DeliveryStore, config: Record<string, unknown>, ids: string[]): Promise<string[]> {
+  const endWritten = directoryMemory().endWritten;
+  const waiting: string[] = [];
+  for (const row of await classifyLeft(store, config, ids)) {
+    if (row.action === "sync" && orderNeedsClose(row.order) && !endWritten.has(row.id)) {
+      waiting.push(row.id);
+    }
+  }
+  return waiting;
 }
 
 /** 离开所选状态名单之后：继续看、丢掉，还是照常推进。 */
