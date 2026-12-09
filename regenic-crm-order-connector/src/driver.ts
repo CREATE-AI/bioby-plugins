@@ -18,10 +18,13 @@ import {
 } from "./cursor-store";
 import { refreshInstallationsFromKernel, rememberedInstallation } from "./installation-snapshot";
 import {
-  directoryMemory,
+  deliveryDirectoryState,
+  deliveryMemberLabel,
   listDirectoryPage,
   markDeliveryEndWritten,
   pageSelectedHeads,
+  rememberDirectoryState,
+  type DirectoryMemory,
 } from "./directory";
 import { deliveryLocaleTables } from "./locales";
 import {
@@ -125,37 +128,44 @@ export const crmDeliverySyncDriver: ChannelDriver = {
               : mode === "status"
                 ? statusCodesOf(installation.config).join(",")
                 : "all"}`;
-          return await listDirectoryPage({
-            cursor,
-            concurrency: concurrencyOf(installation),
-            now: Date.now(),
-            // 未选的进行中状态留在目录里，不等结束步骤。已结束、删除或离开视图的，要等结束步骤写完。
-            needsEnd: mode === "status"
-              ? (missing) => ordersAwaitingEnd(store, installation.config, missing)
-              : undefined,
-            retain: mode === "status"
-              ? (missing) => ordersToRetain(store, installation.config, missing)
-              : undefined,
-            listOpenIds: async (afterId, limit) => {
-              if (mode === "all" || mode === "after_external" || mode === "status") {
-                return store.listOpenIds(
-                  afterId,
-                  limit,
-                  brands,
-                  mode === "after_external" ? "after_external" : "delivery",
-                  projects,
-                  mode === "status" ? statusCodesOf(installation.config) : undefined,
-                );
-              }
-              if (!selected || selectedKey !== key || !afterId) {
-                selectedKey = key;
-                selected = mode === "pick"
-                  ? await store.listHeadsByIds(orderIdsOf(installation.config), brands, projects)
-                  : await store.listRecentHeads(recentOf(installation.config), brands, projects);
-              }
-              return pageSelectedHeads(selected, afterId, limit);
-            },
-          });
+          const state = deliveryDirectoryState(installation.id);
+          try {
+            return await listDirectoryPage({
+              cursor,
+              concurrency: concurrencyOf(installation),
+              now: Date.now(),
+              memory: state,
+              // 未选的进行中状态留在目录里，不等结束步骤。已结束、删除或离开视图的，要等结束步骤写完。
+              needsEnd: mode === "status"
+                ? (missing) => ordersAwaitingEnd(store, installation.config, missing, state)
+                : undefined,
+              retain: mode === "status"
+                ? (missing) => ordersToRetain(store, installation.config, missing, state)
+                : undefined,
+              labelIds: mode === "status" ? (ids) => deliveryMemberLabels(store, ids) : undefined,
+              listOpenIds: async (afterId, limit) => {
+                if (mode === "all" || mode === "after_external" || mode === "status") {
+                  return store.listOpenIds(
+                    afterId,
+                    limit,
+                    brands,
+                    mode === "after_external" ? "after_external" : "delivery",
+                    projects,
+                    mode === "status" ? statusCodesOf(installation.config) : undefined,
+                  );
+                }
+                if (!selected || selectedKey !== key || !afterId) {
+                  selectedKey = key;
+                  selected = mode === "pick"
+                    ? await store.listHeadsByIds(orderIdsOf(installation.config), brands, projects)
+                    : await store.listRecentHeads(recentOf(installation.config), brands, projects);
+                }
+                return pageSelectedHeads(selected, afterId, limit);
+              },
+            });
+          } finally {
+            rememberDirectoryState(installation.id);
+          }
         } catch (error) {
           throw asSyncError(error);
         }
@@ -192,7 +202,7 @@ export const crmDeliverySyncDriver: ChannelDriver = {
               keepExternalSubmit: selectionOf(installation.config) === "after_external",
             });
             if (advanced.wroteEnd) {
-              markDeliveryEndWritten(orderId);
+              markDeliveryEndWritten(installation.id, orderId);
             }
             const nextCursor = JSON.stringify(advanced.cursor);
             rememberDeliveryCursor(cursorKey, nextCursor);
@@ -813,8 +823,36 @@ async function classifyLeft(
   return rows;
 }
 
-async function ordersToRetain(store: DeliveryStore, config: Record<string, unknown>, ids: string[]): Promise<string[]> {
-  const endWritten = directoryMemory().endWritten;
+async function deliveryMemberLabels(store: DeliveryStore, ids: string[]): Promise<Record<string, string>> {
+  const unique = [...new Set(ids.map((id) => id.trim()).filter((id) => id.length > 0))];
+  const labels: Record<string, string> = {};
+  if (unique.length === 0) {
+    return labels;
+  }
+  for (const head of await store.listHeadsByIds(unique)) {
+    labels[head.id] = deliveryMemberLabel(head);
+  }
+  for (const id of unique) {
+    if (labels[id]) {
+      continue;
+    }
+    const order = await store.readOrder(id);
+    if (!order) {
+      continue;
+    }
+    const project = order.projectId ? await store.readProject(order.projectId) : null;
+    labels[id] = deliveryMemberLabel({ id, nickname: order.nickname, projectName: project?.name });
+  }
+  return labels;
+}
+
+async function ordersToRetain(
+  store: DeliveryStore,
+  config: Record<string, unknown>,
+  ids: string[],
+  state: DirectoryMemory,
+): Promise<string[]> {
+  const endWritten = state.endWritten;
   const retained: string[] = [];
   for (const row of await classifyLeft(store, config, ids)) {
     if (row.action === "watch") {
@@ -827,8 +865,13 @@ async function ordersToRetain(store: DeliveryStore, config: Record<string, unkno
   return retained;
 }
 
-async function ordersAwaitingEnd(store: DeliveryStore, config: Record<string, unknown>, ids: string[]): Promise<string[]> {
-  const endWritten = directoryMemory().endWritten;
+async function ordersAwaitingEnd(
+  store: DeliveryStore,
+  config: Record<string, unknown>,
+  ids: string[],
+  state: DirectoryMemory,
+): Promise<string[]> {
+  const endWritten = state.endWritten;
   const waiting: string[] = [];
   for (const row of await classifyLeft(store, config, ids)) {
     if (row.action === "sync" && orderNeedsClose(row.order) && !endWritten.has(row.id)) {

@@ -567,7 +567,7 @@ async function pushPages<T>(input: {
     const next = JSON.stringify(advanced.cursor);
     rememberDeliveryCursor(input.cursorKey, next);
     if (advanced.wroteEnd && !advanced.hasMore) {
-      markDeliveryEndWritten(input.pushedId);
+      markDeliveryEndWritten(input.installation.id, input.pushedId);
     }
     raw = next;
     if (!advanced.hasMore) {

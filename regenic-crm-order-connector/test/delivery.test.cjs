@@ -6,10 +6,13 @@ const test = require("node:test");
 const { conversationId } = require("@regenic/domain");
 const { BSON } = require("mongodb");
 const {
+  deliveryDirectoryState,
   freshDirectoryMemory,
   listDirectoryPage,
   markDeliveryEndWritten,
   pageSelectedHeads,
+  rememberDirectoryState,
+  resetDeliveryDirectoryCache,
 } = require("../dist/directory");
 const {
   chooserLabel,
@@ -855,6 +858,96 @@ test("a paused order stays in the directory and a finished end can leave", async
   assert.deepEqual(memory.previousIds, ["stay", "paused"]);
 });
 
+test("a retained order keeps its thread title on the next page", async () => {
+  const memory = freshDirectoryMemory(0);
+  memory.previousIds = ["stay", "paused", "later"];
+  const heads = [{ id: "stay", nickname: "小明", projectName: "春季" }];
+  const names = {
+    paused: "交付订单-小红 · 夏季",
+    later: "交付订单-小刚 · 秋季",
+  };
+  let labeled = 0;
+  const first = await listDirectoryPage({
+    cursor: null,
+    concurrency: 1,
+    now: 0,
+    memory,
+    restartWaitMs: 1_000,
+    listOpenIds: async (afterId, limit) => pageSelectedHeads(heads, afterId, limit),
+  });
+  assert.equal(first.members[0].label, "交付订单-小明 · 春季");
+  const second = await listDirectoryPage({
+    cursor: first.next_cursor,
+    concurrency: 1,
+    now: 5_000,
+    memory,
+    restartWaitMs: 1_000,
+    listOpenIds: async (afterId, limit) => pageSelectedHeads(heads, afterId, limit),
+    retain: async (missing) => missing.filter((id) => id === "paused" || id === "later"),
+    labelIds: async (ids) => {
+      labeled += 1;
+      return Object.fromEntries(ids.map((id) => [id, names[id]]));
+    },
+  });
+  assert.equal(labeled, 1);
+  assert.equal(second.members[0].label, names.paused);
+  const third = await listDirectoryPage({
+    cursor: second.next_cursor,
+    concurrency: 1,
+    now: 5_000,
+    memory,
+    restartWaitMs: 1_000,
+    listOpenIds: async () => [],
+  });
+  assert.equal(labeled, 1);
+  assert.equal(third.members[0].label, names.later);
+  assert.equal(third.complete, true);
+  assert.deepEqual(memory.previousIds, ["stay", "paused", "later"]);
+});
+
+test("each installation remembers its own directory after a restart", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "crm-directory-"));
+  setPushStateDir(dir);
+  resetDeliveryDirectoryCache();
+  try {
+    writeFileSync(join(dir, "inst-a.json"), JSON.stringify(["stay", "paused"]));
+    writeFileSync(join(dir, "inst-b.json"), JSON.stringify(["other"]));
+    const seeded = deliveryDirectoryState("inst-a", 0);
+    assert.deepEqual(seeded.previousIds, ["stay", "paused"]);
+    const other = deliveryDirectoryState("inst-b", 0);
+    assert.deepEqual(other.previousIds, ["other"]);
+    const restarted = await listDirectoryPage({
+      cursor: JSON.stringify({ v: 2, afterId: null, seen: [], emitted: [], scanDone: false }),
+      concurrency: 10,
+      now: 5_000,
+      memory: seeded,
+      restartWaitMs: 1_000,
+      listOpenIds: async () => [{ id: "stay", nickname: "小明", projectName: "春季" }],
+      retain: async (missing) => missing.filter((id) => id === "paused"),
+      labelIds: async () => ({ paused: "交付订单-小红 · 夏季" }),
+      needsEnd: async () => [],
+    });
+    assert.equal(restarted.complete, true);
+    assert.equal(restarted.members.find((member) => member.thread_id === "crm-delivery:paused").label, "交付订单-小红 · 夏季");
+    assert.deepEqual(seeded.previousIds, ["stay", "paused"]);
+    assert.deepEqual(other.previousIds, ["other"]);
+    rememberDirectoryState("inst-a");
+    markDeliveryEndWritten("inst-b", "ended");
+    writeFileSync(join(dir, "inst-a.json"), JSON.stringify(["replaced"]));
+    resetDeliveryDirectoryCache();
+    const restored = deliveryDirectoryState("inst-a", 0);
+    const otherRestored = deliveryDirectoryState("inst-b", 0);
+    assert.deepEqual(restored.previousIds, ["stay", "paused"]);
+    assert.equal(restored.endWritten.has("ended"), false);
+    assert.deepEqual(otherRestored.previousIds, ["other"]);
+    assert.equal(otherRestored.endWritten.has("ended"), true);
+  } finally {
+    resetDeliveryDirectoryCache();
+    setPushStateDir();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("an externally submitted order stays open only for that scope", async () => {
   const submitted = order({
     inDeliveryView: false,
@@ -919,7 +1012,6 @@ test("an order that left the delivery view writes one end step and can be marked
   assert.equal(advanced.records[1].external_id, "a:current-status");
   assert.equal(recordText(advanced.records[1]), "当前状态: 已取消");
   assert.equal(advanced.records[1].occurred_at > advanced.records[0].occurred_at, true);
-  markDeliveryEndWritten("a");
 });
 
 test("an ended order still in the delivery view is marked done and then stays quiet", async () => {
