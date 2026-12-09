@@ -39,7 +39,7 @@ import { ALL_SCOPE, allBrandChoice, brandIdsOf, brandQueryIds, pageChoices, proj
 import { listBrandChoices, listBrandChoicesByIds, listChooserHeads, listOrderHeadsByIds, listProjectChoices, listProjectChoicesByIds, mongoStore } from "./mongo-store";
 import { bindPushWebhook, clearPushArmed, forgetPushHost, kickPush, markPushArmed, pushArmed, readPushProgress, rememberPushHost, startDeliveryPush, stopPush } from "./push";
 import type { DeliveryStore, OpenOrderHead } from "./model";
-import { deliveryStatusText } from "./status";
+import { DELIVERY_STATUS_CODES, deliveryStatusText, statusCode, statusCopyKey } from "./status";
 import { advanceDelivery, parseOrderCursor } from "./sync";
 
 export const crmDeliverySyncDriver: ChannelDriver = {
@@ -121,19 +121,22 @@ export const crmDeliverySyncDriver: ChannelDriver = {
             ? orderIdsOf(installation.config).join(",")
             : mode === "recent"
               ? String(recentOf(installation.config))
-              : "all"}`;
+              : mode === "status"
+                ? statusCodesOf(installation.config).join(",")
+                : "all"}`;
           return await listDirectoryPage({
             cursor,
             concurrency: concurrencyOf(installation),
             now: Date.now(),
             listOpenIds: async (afterId, limit) => {
-              if (mode === "all" || mode === "after_external") {
+              if (mode === "all" || mode === "after_external" || mode === "status") {
                 return store.listOpenIds(
                   afterId,
                   limit,
                   brands,
                   mode === "after_external" ? "after_external" : "delivery",
                   projects,
+                  mode === "status" ? statusCodesOf(installation.config) : undefined,
                 );
               }
               if (!selected || selectedKey !== key || !afterId) {
@@ -302,7 +305,23 @@ export const crmDeliverySyncDriver: ChannelDriver = {
             { value: "recent", label: "option.selection.recent" },
             { value: "all", label: "option.selection.all" },
             { value: "after_external", label: "option.selection.afterExternal" },
+            { value: "status", label: "option.selection.status" },
           ],
+        },
+        {
+          key: "status_codes",
+          type: "string_array" as const,
+          widget: "multi_select" as const,
+          label: "field.statuses",
+          description: "field.statuses.description",
+          group: "group.scope",
+          required: true,
+          multiple: true,
+          options: DELIVERY_STATUS_CODES.filter((code) => code !== "DELETED").map((code) => ({
+            value: code,
+            label: statusCopyKey(code),
+          })),
+          visible_when: { field: "selection", value: "status" },
         },
         {
           key: "order_ids",
@@ -473,6 +492,13 @@ export function installConfig(config: Record<string, unknown>): Record<string, J
   if (selection === "recent") {
     stored.recent_limit = recentOf(config);
   }
+  if (selection === "status") {
+    const statuses = statusCodesOf(config);
+    if (statuses.length === 0) {
+      throw new ChannelDriverError("invalid_config", "指定交付状态时至少选一个");
+    }
+    stored.status_codes = statuses;
+  }
   if (selection === "pick") {
     const orderIds = orderIdsOf(config);
     if (orderIds.length === 0) {
@@ -504,10 +530,11 @@ async function listScopedOrderHeads(
     return store.listRecentHeads(recentOf(config), brands, projects);
   }
   const scope = mode === "after_external" ? "after_external" : "delivery";
+  const statuses = mode === "status" ? statusCodesOf(config) : undefined;
   const all: OpenOrderHead[] = [];
   let after: string | null = null;
   for (;;) {
-    const page = await store.listOpenIds(after, 500, brands, scope, projects);
+    const page = await store.listOpenIds(after, 500, brands, scope, projects, statuses);
     all.push(...page);
     if (page.length < 500) {
       return all;
@@ -683,9 +710,9 @@ function concurrencyOf(installation: ConnectorInstallation): number {
   return boundedInt(installation.config.sync_concurrency, DEFAULT_CONCURRENCY, 1, MAX_CONCURRENCY);
 }
 
-export function selectionOf(config: Record<string, unknown>): "all" | "recent" | "pick" | "after_external" {
+export function selectionOf(config: Record<string, unknown>): "all" | "recent" | "pick" | "after_external" | "status" {
   const value = stringOf(config.selection);
-  if (value === "recent" || value === "pick" || value === "after_external") {
+  if (value === "recent" || value === "pick" || value === "after_external" || value === "status") {
     return value;
   }
   return "all";
@@ -697,6 +724,20 @@ function recentOf(config: Record<string, unknown>): number {
 
 function orderIdsOf(config: Record<string, unknown>): string[] {
   return csvList(config.order_ids);
+}
+
+function statusCodesOf(config: Record<string, unknown>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of csvList(config.status_codes)) {
+    const code = statusCode(item);
+    if (!code || code === "DELETED" || !DELIVERY_STATUS_CODES.includes(code) || seen.has(code)) {
+      continue;
+    }
+    seen.add(code);
+    out.push(code);
+  }
+  return out;
 }
 
 function csvList(value: unknown): string[] {

@@ -143,6 +143,28 @@ export function statusCode(status: string | undefined): string | undefined {
 /** 交付状态的全部编码，按状态表的顺序。 */
 export const DELIVERY_STATUS_CODES = Object.keys(LABELS);
 
+/**
+ * 查询用的状态值。配置里存编码，库里可能是编码，也可能是中文名。
+ * 已删除不参与：删除的订单本来就不在同步范围里。
+ */
+export function statusFilterValues(codes: readonly string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of codes) {
+    const code = statusCode(raw);
+    if (!code || code === "DELETED" || !LABELS[code]) {
+      continue;
+    }
+    for (const value of [code, LABELS[code]]) {
+      if (value && !seen.has(value)) {
+        seen.add(value);
+        out.push(value);
+      }
+    }
+  }
+  return out;
+}
+
 /** 选项名的文案键，`status.<编码>`。 */
 export function statusCopyKey(code: string): string {
   return `status.${code}`;

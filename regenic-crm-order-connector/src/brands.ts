@@ -28,14 +28,35 @@ export function selectsAll(value: unknown): boolean {
   return uniqueStrings(value).includes(ALL_SCOPE);
 }
 
-/** 开关打开，或名单里还有以前存下的「全部」。 */
+/**
+ * 开关打开就是全部品牌。
+ * 开关明确关掉时，旁边再勾的品牌要留下；`*` 不再把它们清掉。
+ * 关掉以后名单里只剩以前存的 `*`、没有具体品牌，仍算全部，避免一保存就把旧配置收成空。
+ * 没有这个开关的旧配置，名单里的 `*` 仍是全部品牌。
+ */
 export function wantsEveryBrand(config: Record<string, unknown>): boolean {
-  return config.all_brands === true || selectsAll(config.brand_ids);
+  if (config.all_brands === true) {
+    return true;
+  }
+  if (config.all_brands === false) {
+    return brandIdsOf(config).length === 0 && selectsAll(config.brand_ids);
+  }
+  return selectsAll(config.brand_ids);
 }
 
-/** 开关打开，或名单里还有以前存下的「全部」。 */
+/**
+ * 开关打开就是全部项目。
+ * 开关明确关掉时，只保留具体项目，`*` 不再代表全部。
+ * 没有这个开关的旧配置，名单里的 `*` 仍是全部项目。
+ */
 export function wantsEveryProject(config: Record<string, unknown>): boolean {
-  return config.all_projects === true || selectsAll(config.project_ids);
+  if (config.all_projects === true) {
+    return true;
+  }
+  if (config.all_projects === false) {
+    return false;
+  }
+  return selectsAll(config.project_ids);
 }
 
 /**

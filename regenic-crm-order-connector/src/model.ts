@@ -215,6 +215,8 @@ export interface DeliveryStore {
     brandIds?: string[],
     scope?: OrderListScope,
     projectIds?: string[],
+    /** 只收这些交付状态。不传表示不按状态收。空数组是一张都不收。 */
+    statuses?: string[],
   ): Promise<OpenOrderHead[]>;
   listRecentHeads(limit: number, brandIds?: string[], projectIds?: string[]): Promise<OpenOrderHead[]>;
   listHeadsByIds(ids: string[], brandIds?: string[], projectIds?: string[]): Promise<OpenOrderHead[]>;

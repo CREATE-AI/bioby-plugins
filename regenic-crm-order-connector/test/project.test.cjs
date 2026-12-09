@@ -52,6 +52,13 @@ test("project install keeps newest by default and only offers newest or all", ()
   });
   assert.equal(switched.all_brands, true);
   assert.deepEqual(switched.brand_ids, []);
+  const pickedBesideAll = projectInstallConfig({
+    mongo_uri: "mongodb://localhost:27017/crm",
+    all_brands: false,
+    brand_ids: ["*", "b1"],
+  });
+  assert.equal(pickedBesideAll.all_brands, undefined);
+  assert.deepEqual(pickedBesideAll.brand_ids, ["b1"]);
   const projects = catalog.fields.find((field) => field.key === "project_ids");
   assert.equal(projects.widget, "multi_select");
   assert.equal(projects.required, true);

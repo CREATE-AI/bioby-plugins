@@ -11,6 +11,7 @@ import {
 import { narrowProjectIds, uniqueStrings } from "./brands";
 import { POOL_IDLE_MS, mongoPoolSize } from "./locators";
 import { decodeDocument } from "./stored-text";
+import { statusFilterValues } from "./status";
 import { bareMessageId, campaignIdsOf } from "./model";
 import type {
   CollectionDoc,
@@ -48,12 +49,16 @@ export function mongoStore(uri: string, dbName: string, concurrency?: number): D
     return { brandIds, projectIds: brandProjectIds };
   }
   return {
-    async listOpenIds(afterId, limit, brandIds, scope, projectIds) {
+    async listOpenIds(afterId, limit, brandIds, scope, projectIds, statuses) {
       const database = await db();
       const brand = await scopeFor(database, brandIds);
+      const status = statusClause(statuses);
       const rows = await database
         .collection("project_fields")
-        .find(openFilter(afterId ? { _id: { $gt: asId(afterId) } } : {}, brand, scope, projectIds))
+        .find(openFilter({
+          ...(afterId ? { _id: { $gt: asId(afterId) } } : {}),
+          ...status,
+        }, brand, scope, projectIds))
         .sort({ _id: 1 })
         .limit(limit)
         .project(ORDER_HEAD_FIELDS)
@@ -573,6 +578,14 @@ async function withProjects(database: Db, rows: Document[]): Promise<OpenOrderHe
       deliveryOwner: stringOf(row.deliveryOperationsUserName) ?? stringOf(workflow?.currentFollowerName),
     };
   });
+}
+
+/** 指定状态时，编码和中文名都算。没传则不按状态收。 */
+function statusClause(statuses: string[] | undefined): Record<string, unknown> {
+  if (!statuses) {
+    return {};
+  }
+  return { "selectedWorkflow.status": { $in: statusFilterValues(statuses) } };
 }
 
 function openFilter(
