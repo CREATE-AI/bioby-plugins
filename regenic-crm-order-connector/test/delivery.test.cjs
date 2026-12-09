@@ -480,6 +480,10 @@ test("install rejects a bad Mongo URI and keeps the secret field for the host to
   assert.equal(byStatus.order_ids, undefined);
   assert.deepEqual(statusFilterValues(["FOLLOWING", "已放弃"]), ["FOLLOWING", "跟进中", "ABANDONED", "已放弃"]);
   assert.deepEqual(statusFilterValues([]), []);
+  assert.ok(statusFilterValues(["COMPLETED"]).includes("已完结"));
+  assert.ok(statusFilterValues(["COMPLETED"]).includes("已完成"));
+  assert.ok(statusFilterValues(["SETTLED_COMPLETED"]).includes("已结清"));
+  assert.ok(statusFilterValues(["SETTLED_COMPLETED"]).includes("已结清-完结"));
   const branded = installConfig({
     mongo_uri: "mongodb://localhost:27017/crm",
     brand_ids: ["b1", "b1", " b2 "],
@@ -721,6 +725,30 @@ test("directory waits until the id scan finishes and the end step is written", a
   });
   assert.equal(done.complete, true);
   assert.deepEqual(memory.previousIds, ["a", "b"]);
+});
+
+test("a status change does not hold the directory open", async () => {
+  const memory = freshDirectoryMemory(0);
+  memory.previousIds = ["stay", "left"];
+  const cursor = JSON.stringify({
+    v: 2,
+    afterId: null,
+    seen: [],
+    emitted: [],
+    scanDone: false,
+  });
+  const page = await listDirectoryPage({
+    cursor,
+    concurrency: 10,
+    now: 5_000,
+    memory,
+    restartWaitMs: 1_000,
+    needsEnd: async () => [],
+    listOpenIds: async () => [{ id: "stay", nickname: "小明" }, { id: "next", nickname: "小红" }],
+  });
+  assert.equal(page.complete, true);
+  assert.deepEqual(memory.previousIds, ["stay", "next"]);
+  assert.equal(memory.endWritten.has("left"), false);
 });
 
 test("an externally submitted order stays open only for that scope", async () => {
@@ -2113,6 +2141,9 @@ test("an ended delivery thread is hidden once and shown again when it reopens", 
     await settleEndedThread("fold-install", "order-1", "ABANDONED");
     assert.equal(writes.length, 1);
     assert.equal(writes[0].hidden, true);
+    assert.equal(parseOrderCursor(selectStoredCursor(key, undefined)).folded, true);
+    await settleEndedThread("fold-install", "order-1", undefined);
+    assert.equal(writes.length, 1);
     assert.equal(parseOrderCursor(selectStoredCursor(key, undefined)).folded, true);
     await settleEndedThread("fold-install", "order-1", "ABANDONED");
     assert.equal(writes.length, 1);

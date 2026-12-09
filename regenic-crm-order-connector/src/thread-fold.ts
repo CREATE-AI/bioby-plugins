@@ -36,6 +36,10 @@ export async function settleEndedThread(
   status: string | undefined,
 ): Promise<void> {
   try {
+    // 离开名单时如果没读到状态，不能当成重新打开，否则已经收起的会话会被显示出来。
+    if (!status) {
+      return;
+    }
     const key = deliveryCursorKey(installationId, orderId);
     const cursor = parseOrderCursor(selectStoredCursor(key, undefined));
     const id = threadId(orderId);

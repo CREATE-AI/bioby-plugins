@@ -365,7 +365,11 @@ export function startDeliveryPush(input: {
           });
         },
       });
-      await settleEndedThread(input.installation.id, row.id, row.status);
+      let status = row.status;
+      if (status === undefined) {
+        status = (await input.readOrder(row.id)).order?.status;
+      }
+      await settleEndedThread(input.installation.id, row.id, status);
     },
   });
 }

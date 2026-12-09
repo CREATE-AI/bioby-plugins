@@ -128,6 +128,8 @@ export const crmDeliverySyncDriver: ChannelDriver = {
             cursor,
             concurrency: concurrencyOf(installation),
             now: Date.now(),
+            // 只是离开所选状态，会话没有结束，不用等结束标记。否则扫描不再重开，新进入这些状态的订单加不进来。
+            needsEnd: mode === "status" ? async () => [] : undefined,
             listOpenIds: async (afterId, limit) => {
               if (mode === "all" || mode === "after_external" || mode === "status") {
                 return store.listOpenIds(

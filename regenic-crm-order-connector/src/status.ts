@@ -29,6 +29,11 @@ export const ENDED_STATUSES = [
 ] as const;
 
 const ENDED = new Set<string>(ENDED_STATUSES);
+/** 库里的旧写法。结束判断认这些名字，按状态筛选时也要能对上。 */
+const QUERY_ALIASES: Record<string, readonly string[]> = {
+  COMPLETED: ["已完成"],
+  SETTLED_COMPLETED: ["已结清-完结"],
+};
 const ENDED_LABELS = new Set([
   "已完成",
   "已完结",
@@ -155,7 +160,7 @@ export function statusFilterValues(codes: readonly string[]): string[] {
     if (!code || code === "DELETED" || !LABELS[code]) {
       continue;
     }
-    for (const value of [code, LABELS[code]]) {
+    for (const value of [code, LABELS[code], ...(QUERY_ALIASES[code] ?? [])]) {
       if (value && !seen.has(value)) {
         seen.add(value);
         out.push(value);
