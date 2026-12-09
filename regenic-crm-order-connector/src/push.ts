@@ -523,7 +523,7 @@ async function pushPages<T>(input: {
     if (advanced.records.length > 0) {
       const posted = await submitPushBatch(input.installation, input.streamKey, advanced.records);
       if (!posted) {
-        return;
+        throw new ChannelDriverError("sync_failed", "推送没有写完");
       }
       rememberPushedIds(input.source, [input.pushedId]);
     }

@@ -220,6 +220,8 @@ export interface DeliveryStore {
   ): Promise<OpenOrderHead[]>;
   listRecentHeads(limit: number, brandIds?: string[], projectIds?: string[]): Promise<OpenOrderHead[]>;
   listHeadsByIds(ids: string[], brandIds?: string[], projectIds?: string[]): Promise<OpenOrderHead[]>;
+  /** 这些编号里，已经删除或不在交付视图的。还在视图里、只是状态变了的不算。 */
+  listOrdersNeedingEnd(ids: string[]): Promise<string[]>;
   readOrder(id: string): Promise<OrderDoc | null>;
   readProject(id: string): Promise<ProjectDoc | null>;
   listMails(order: OrderDoc, query: PageQuery, limit: number): Promise<IdPage<MailDoc>>;

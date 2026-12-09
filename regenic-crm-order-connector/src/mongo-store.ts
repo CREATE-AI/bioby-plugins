@@ -79,6 +79,24 @@ export function mongoStore(uri: string, dbName: string, concurrency?: number): D
       return withProjects(database, rows);
     },
 
+    async listOrdersNeedingEnd(ids) {
+      const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+      if (unique.length === 0) {
+        return [];
+      }
+      const open = await (await db())
+        .collection("project_fields")
+        .find(loose({
+          _id: { $in: unique.map(asId) },
+          isDeleted: { $ne: true },
+          "viewFlags.inDeliveryView": true,
+        }))
+        .project({ _id: 1 })
+        .toArray();
+      const stillOpen = new Set(open.map((row) => idOf(row._id)));
+      return unique.filter((id) => !stillOpen.has(id));
+    },
+
     async listHeadsByIds(ids, brandIds, projectIds) {
       const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
       if (unique.length === 0) {

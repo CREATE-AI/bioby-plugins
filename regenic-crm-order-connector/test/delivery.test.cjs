@@ -751,6 +751,40 @@ test("a status change does not hold the directory open", async () => {
   assert.equal(memory.endWritten.has("left"), false);
 });
 
+test("a deleted order holds the directory until the end step is written", async () => {
+  const memory = freshDirectoryMemory(0);
+  memory.previousIds = ["stay", "deleted"];
+  const cursor = JSON.stringify({
+    v: 2,
+    afterId: null,
+    seen: [],
+    emitted: [],
+    scanDone: false,
+  });
+  const waiting = await listDirectoryPage({
+    cursor,
+    concurrency: 10,
+    now: 5_000,
+    memory,
+    restartWaitMs: 1_000,
+    needsEnd: async (missing) => missing.filter((id) => id === "deleted"),
+    listOpenIds: async () => [{ id: "stay", nickname: "小明" }],
+  });
+  assert.equal(waiting.complete, false);
+  memory.endWritten.add("deleted");
+  const done = await listDirectoryPage({
+    cursor: waiting.next_cursor,
+    concurrency: 10,
+    now: 5_000,
+    memory,
+    restartWaitMs: 1_000,
+    needsEnd: async (missing) => missing.filter((id) => id === "deleted"),
+    listOpenIds: async () => [{ id: "stay", nickname: "小明" }],
+  });
+  assert.equal(done.complete, true);
+  assert.deepEqual(memory.previousIds, ["stay"]);
+});
+
 test("an externally submitted order stays open only for that scope", async () => {
   const submitted = order({
     inDeliveryView: false,
@@ -2152,6 +2186,49 @@ test("an ended delivery thread is hidden once and shown again when it reopens", 
     assert.equal(writes.length, 2);
     assert.equal(writes[1].hidden, false);
     assert.equal(parseOrderCursor(selectStoredCursor(key, undefined)).folded, false);
+  } finally {
+    setThreadFoldClient();
+    resetDeliveryCursorMemory();
+    setDeliveryCursorDir(join(homedir(), ".regenic", "crm-delivery-cursors"));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("leaving the delivery view stays hidden even when the workflow status is still open", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "crm-fold-left-"));
+  setDeliveryCursorDir(dir);
+  resetDeliveryCursorMemory();
+  const key = deliveryCursorKey("fold-left", "order-1");
+  rememberDeliveryCursor(key, JSON.stringify({
+    ...emptyOrderCursor(),
+    stage: "live",
+    ended: true,
+    status: "NOT_IN_DELIVERY_VIEW",
+    folded: true,
+    seq: 4,
+  }));
+  const writes = [];
+  setThreadFoldClient({
+    async read() {
+      return { found: true, hidden: writes.at(-1)?.hidden === true, version: writes.length };
+    },
+    async write(_threadId, hidden, version) {
+      writes.push({ hidden, version });
+      return "ok";
+    },
+  });
+  try {
+    await settleEndedThread("fold-left", "order-1", "FOLLOWING");
+    assert.equal(writes.length, 0);
+    assert.equal(parseOrderCursor(selectStoredCursor(key, undefined)).folded, true);
+    rememberDeliveryCursor(key, JSON.stringify({
+      ...parseOrderCursor(selectStoredCursor(key, undefined)),
+      folded: false,
+    }));
+    await settleEndedThread("fold-left", "order-1", "FOLLOWING");
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].hidden, true);
+    assert.equal(parseOrderCursor(selectStoredCursor(key, undefined)).folded, true);
   } finally {
     setThreadFoldClient();
     resetDeliveryCursorMemory();
