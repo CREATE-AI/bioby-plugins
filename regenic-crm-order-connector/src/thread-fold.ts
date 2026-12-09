@@ -38,7 +38,10 @@ export async function settleEndedThread(
   const key = deliveryCursorKey(installationId, orderId);
   const cursor = parseOrderCursor(selectStoredCursor(key, undefined));
   const id = threadId(orderId);
-  if (cursor.ended === true && (cursor.status === "NOT_IN_DELIVERY_VIEW" || cursor.status === "DELETED")) {
+    if (
+      cursor.ended === true &&
+      (cursor.status === "NOT_IN_DELIVERY_VIEW" || cursor.status === "DELETED" || isEndedStatus(cursor.status))
+    ) {
     if (cursor.folded) {
       return;
     }

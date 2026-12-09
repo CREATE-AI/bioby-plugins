@@ -2205,6 +2205,14 @@ test("an ended delivery thread is hidden once and shown again when it reopens", 
     assert.equal(parseOrderCursor(selectStoredCursor(key, undefined)).folded, true);
     await settleEndedThread("fold-install", "order-1", "ABANDONED");
     assert.equal(writes.length, 1);
+    await settleEndedThread("fold-install", "order-1", "FOLLOWING");
+    assert.equal(writes.length, 1);
+    assert.equal(parseOrderCursor(selectStoredCursor(key, undefined)).folded, true);
+    rememberDeliveryCursor(key, JSON.stringify({
+      ...parseOrderCursor(selectStoredCursor(key, undefined)),
+      ended: false,
+      status: "FOLLOWING",
+    }));
 
     await settleEndedThread("fold-install", "order-1", "FOLLOWING");
     assert.equal(writes.length, 2);
@@ -2252,6 +2260,15 @@ test("leaving the delivery view stays hidden even when the workflow status is st
     await settleEndedThread("fold-left", "order-1", "FOLLOWING");
     assert.equal(writes.length, 1);
     assert.equal(writes[0].hidden, true);
+    assert.equal(parseOrderCursor(selectStoredCursor(key, undefined)).folded, true);
+    rememberDeliveryCursor(key, JSON.stringify({
+      ...parseOrderCursor(selectStoredCursor(key, undefined)),
+      ended: true,
+      status: "ABANDONED",
+      folded: true,
+    }));
+    await settleEndedThread("fold-left", "order-1", "FOLLOWING");
+    assert.equal(writes.length, 1);
     assert.equal(parseOrderCursor(selectStoredCursor(key, undefined)).folded, true);
   } finally {
     setThreadFoldClient();
@@ -2306,6 +2323,9 @@ test("an order still in the delivery view is outside the selected statuses only 
   const selected = ["FOLLOWING", "NEGOTIATING", "BARGAINING"];
   assert.equal(stillOpenOutsideStatus(order({ status: "等待地址" }), selected), true);
   assert.equal(stillOpenOutsideStatus(order({ status: "BARGAINING" }), selected), false);
+  assert.equal(stillOpenOutsideStatus(order({ status: "ABANDONED" }), selected), false);
+  assert.equal(stillOpenOutsideStatus(order({ status: "已放弃" }), selected), false);
+  assert.equal(stillOpenOutsideStatus(order({ status: "已完结" }), selected), false);
   assert.equal(stillOpenOutsideStatus(order({ status: "WAITING_ADDRESS", inDeliveryView: false }), selected), false);
   assert.equal(stillOpenOutsideStatus(order({ status: "WAITING_ADDRESS", isDeleted: true }), selected), false);
   assert.equal(stillOpenOutsideStatus(null, selected), false);

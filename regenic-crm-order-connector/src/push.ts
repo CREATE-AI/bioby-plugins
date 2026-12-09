@@ -361,6 +361,7 @@ export function startDeliveryPush(input: {
     list: input.listHeads,
     skipGone: input.skipGone,
     pushOne: async (row, signal) => {
+      let status = row.status;
       await pushPages({
         installation: input.installation,
         signal,
@@ -371,6 +372,7 @@ export function startDeliveryPush(input: {
         parse: parseOrderCursor,
         advance: async (cursor) => {
           const loaded = await input.readOrder(row.id);
+          status = loaded.order?.status;
           return advanceDelivery({
             orderId: row.id,
             order: loaded.order,
@@ -383,10 +385,6 @@ export function startDeliveryPush(input: {
           });
         },
       });
-      let status = row.status;
-      if (status === undefined) {
-        status = (await input.readOrder(row.id)).order?.status;
-      }
       await settleEndedThread(input.installation.id, row.id, status);
     },
   });

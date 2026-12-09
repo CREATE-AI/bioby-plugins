@@ -39,7 +39,7 @@ import { ALL_SCOPE, allBrandChoice, brandIdsOf, brandQueryIds, pageChoices, proj
 import { listBrandChoices, listBrandChoicesByIds, listChooserHeads, listOrderHeadsByIds, listProjectChoices, listProjectChoicesByIds, mongoStore } from "./mongo-store";
 import { bindPushWebhook, clearPushArmed, forgetPushHost, kickPush, markPushArmed, pushArmed, readPushProgress, rememberPushHost, startDeliveryPush, stopPush } from "./push";
 import type { DeliveryStore, OpenOrderHead } from "./model";
-import { DELIVERY_STATUS_CODES, deliveryStatusText, statusCode, statusCopyKey } from "./status";
+import { DELIVERY_STATUS_CODES, deliveryStatusText, isEndedStatus, statusCode, statusCopyKey } from "./status";
 import { advanceDelivery, parseOrderCursor } from "./sync";
 
 export const crmDeliverySyncDriver: ChannelDriver = {
@@ -736,12 +736,12 @@ function orderIdsOf(config: Record<string, unknown>): string[] {
   return csvList(config.order_ids);
 }
 
-/** 还在交付视图里、只是当前状态不在所选范围。这种离开名单不算结束。 */
+/** 还在交付视图里、状态仍在进行、只是不在所选范围。已结束的状态要照常写结束步骤。 */
 export function stillOpenOutsideStatus(
   order: { status?: string; isDeleted?: boolean; inDeliveryView?: boolean } | null,
   selected: readonly string[],
 ): boolean {
-  if (!order || order.isDeleted === true || order.inDeliveryView !== true) {
+  if (!order || order.isDeleted === true || order.inDeliveryView !== true || isEndedStatus(order.status)) {
     return false;
   }
   const code = statusCode(order.status);
