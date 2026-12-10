@@ -29,6 +29,7 @@ const {
   keepInDirectory,
   orderNeedsClose,
   ordersBlockingDirectory,
+  ordersToRetain,
   orderBlocksDirectory,
   selectionOf,
   stillOpenOutsideStatus,
@@ -880,20 +881,41 @@ test("a paused order stays in the directory and a finished end can leave", async
   assert.deepEqual(memory.previousIds, ["stay", "paused"]);
 });
 
-test("an imported order stays in the directory after it leaves the selected list", async () => {
+test("an imported open order stays, and a missing order waits for its end", async () => {
+  const open = { status: "FOLLOWING", inDeliveryView: true, isDeleted: false };
+  const store = {
+    async listOrderLeaves(ids) {
+      return ids.map((id) => ({
+        id,
+        scope: "in",
+        order: id === "old" ? open : null,
+      }));
+    },
+  };
+  assert.deepEqual(await ordersToRetain(store, ["old", "gone"]), ["old"]);
+  assert.deepEqual(await ordersBlockingDirectory(store, ["old", "gone"]), ["gone"]);
   const memory = freshDirectoryMemory(0);
-  memory.previousIds = ["stay", "old"];
-  const page = await listDirectoryPage({
-    cursor: JSON.stringify({ v: 2, afterId: null, seen: [], emitted: [], scanDone: false }),
+  memory.previousIds = ["stay", "old", "gone"];
+  const input = {
     concurrency: 10,
     now: 5_000,
     memory,
     restartWaitMs: 1_000,
     listOpenIds: async () => [{ id: "stay", nickname: "小明" }],
-    retain: async (missing) => missing,
-    needsEnd: async () => [],
+    retain: (missing) => ordersToRetain(store, missing),
+    needsEnd: (missing) => ordersBlockingDirectory(store, missing),
+  };
+  const held = await listDirectoryPage({
+    ...input,
+    cursor: JSON.stringify({ v: 2, afterId: null, seen: [], emitted: [], scanDone: false }),
   });
-  assert.equal(page.complete, true);
+  assert.equal(held.complete, false);
+  memory.endWritten.add("gone");
+  const released = await listDirectoryPage({
+    ...input,
+    cursor: JSON.stringify({ v: 2, afterId: null, seen: [], emitted: [], scanDone: false }),
+  });
+  assert.equal(released.complete, true);
   assert.deepEqual(memory.previousIds, ["stay", "old"]);
 });
 
@@ -1121,6 +1143,33 @@ test("an externally submitted order stays open only for that scope", async () =>
     keepExternalSubmit: true,
   });
   assert.equal(leftSubmit.wroteEnd, true);
+});
+
+test("a missing order writes one end step even when it is read again", async () => {
+  const first = await advanceDelivery({
+    orderId: "a",
+    order: null,
+    project: null,
+    store: emptyStore(),
+    cursor: emptyOrderCursor(),
+    pageSize: 20,
+    now: "2026-11-06T10:00:00.000Z",
+  });
+  assert.equal(first.wroteEnd, true);
+  const end = first.records.find((record) => String(record.external_id).includes(":end-"));
+  assert.equal(end.external_id, "a:end-missing");
+  assert.match(recordText(end), /不在库里/);
+  const second = await advanceDelivery({
+    orderId: "a",
+    order: null,
+    project: null,
+    store: emptyStore(),
+    cursor: first.cursor,
+    pageSize: 20,
+    now: "2026-11-06T11:00:00.000Z",
+  });
+  assert.equal(second.records.some((record) => String(record.external_id).includes(":end-")), false);
+  assert.equal(second.records.some((record) => record.operation === "create"), false);
 });
 
 test("an order that left the delivery view writes one end step and can be marked finished", async () => {
@@ -2176,6 +2225,33 @@ test("older influencer mail is read once even when the live watermark is already
   });
   assert.equal(page.records.some((record) => record.external_id.includes(":mail-m-old")), true);
   assert.equal(page.cursor.mailRewind, "done");
+});
+
+test("a tracking number is written on the order card and revised when it changes", async () => {
+  const first = await runUntilLive(order({ trackingNumber: "SF1234567890" }), project());
+  const card = first.records.find((record) => record.external_id.endsWith(":context"));
+  assert.match(recordText(card), /物流单号：SF1234567890/);
+  const quiet = await advanceDelivery({
+    orderId: "a",
+    order: order({ trackingNumber: "SF1234567890" }),
+    project: project(),
+    store: emptyStore(),
+    cursor: first.cursor,
+    pageSize: 20,
+    now: "2026-11-06T12:00:00.000Z",
+  });
+  assert.equal(quiet.records.some((record) => record.external_id.endsWith(":context")), false);
+  const changed = await advanceDelivery({
+    orderId: "a",
+    order: order({ trackingNumber: "YT998877" }),
+    project: project(),
+    store: emptyStore(),
+    cursor: quiet.cursor,
+    pageSize: 20,
+    now: "2026-11-06T13:00:00.000Z",
+  });
+  const revised = changed.records.find((record) => record.operation === "revise" && record.external_id.endsWith(":context"));
+  assert.match(recordText(revised), /物流单号：YT998877/);
 });
 
 test("a changed project brief revises the one order context card", async () => {

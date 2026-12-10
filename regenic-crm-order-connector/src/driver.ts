@@ -134,9 +134,10 @@ export const crmDeliverySyncDriver: ChannelDriver = {
               concurrency: concurrencyOf(installation),
               now: Date.now(),
               memory: state,
-              // 范围配置只决定新导入哪些订单。已经导入的留在目录里，推送按订单 id 继续写。
-              needsEnd: async () => [],
-              retain: async (missing) => missing,
+              // 范围只决定新导入。已经导入、还开着的订单离开名单后仍留在目录里。
+              // 已删除、离开交付视图、库里没有、或交付状态已结束的，要等结束步骤写完再放手。
+              needsEnd: (missing) => ordersBlockingDirectory(store, missing, mode === "after_external"),
+              retain: (missing) => ordersToRetain(store, missing, mode === "after_external"),
               labelIds: (ids) => deliveryMemberLabels(store, ids),
               listOpenIds: async (afterId, limit) => {
                 if (mode === "all" || mode === "after_external" || mode === "status") {
@@ -560,8 +561,16 @@ function deliveryPushInput(
     concurrency: concurrencyOf(installation),
     pageSize: ORDER_PAGE_SIZE,
     keepExternalSubmit: selectionOf(installation.config) === "after_external",
-    // 已经导入的订单不在这一轮范围内时，仍按订单 id 留下并继续写。
-    skipGone: async (): Promise<GoneAction> => "watch",
+    // 还开着、只是不在这一轮范围内的订单，按订单 id 留下并继续写。
+    // 要结束的订单照常写一次结束，不再留在推送名单里。
+    skipGone: async (orderId: string): Promise<GoneAction> => {
+      const store = await open();
+      const rows = await store.listOrderLeaves([orderId], undefined, []);
+      const order = rows[0]?.order ?? null;
+      return orderBlocksDirectory(order, selectionOf(installation.config) === "after_external")
+        ? "sync"
+        : "watch";
+    },
     rememberedIds: () => deliveryDirectoryState(installation.id).previousIds ?? [],
     listHeads: async () => {
       const brands = brandQueryIds(installation.config);
@@ -761,6 +770,27 @@ export function orderBlocksDirectory(
     return isEndedStatus(order.status);
   }
   return true;
+}
+
+/**
+ * 已经导入、还开着的订单离开当前名单后仍留在目录里。
+ * 要写结束的不留在这里，目录会等结束步骤写完再把会话放掉。
+ */
+export async function ordersToRetain(
+  store: Pick<DeliveryStore, "listOrderLeaves">,
+  ids: string[],
+  keepExternalSubmit = false,
+): Promise<string[]> {
+  if (ids.length === 0) {
+    return [];
+  }
+  const retained: string[] = [];
+  for (const row of await store.listOrderLeaves(ids, undefined, [])) {
+    if (!orderBlocksDirectory(row.order, keepExternalSubmit)) {
+      retained.push(row.id);
+    }
+  }
+  return retained;
 }
 
 export async function ordersBlockingDirectory(

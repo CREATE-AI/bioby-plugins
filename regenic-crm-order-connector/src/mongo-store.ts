@@ -925,6 +925,7 @@ function mapOrder(row: Document): OrderDoc {
     selectedRemark: stringOf(workflow?.selectedRemark),
     selectedTime: iso(workflow?.selectedTime),
     publishTime: iso(workflow?.publishTime),
+    trackingNumber: stringOf(workflow?.trackingNumber),
     isDeleted: row.isDeleted === true,
     createdTime: iso(row.createdTime),
     updatedTime: iso(row.updatedTime),

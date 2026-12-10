@@ -402,8 +402,9 @@ function finishClosed(
 ): { records: IngestRecord[]; cursor: OrderCursor; hasMore: boolean; wroteEnd: boolean } {
   const leftView = Boolean(order) && order?.isDeleted !== true;
   const status = leftView ? "NOT_IN_DELIVERY_VIEW" : "DELETED";
-  const at = order?.updatedTime || now;
-  const suffix = `end-${stepToken(status)}-${compactTime(at)}`;
+  // 库里没有这条订单时没有更新时间。结束步骤的编号必须固定，否则每一轮刷新都会再写一条。
+  const at = order?.updatedTime || (cursor.ended ? cursor.watermark : undefined) || now;
+  const suffix = order ? `end-${stepToken(status)}-${compactTime(at)}` : "end-missing";
   const text = !order
     ? "订单已经不在库里，按删除结束。"
     : order.isDeleted
@@ -1402,6 +1403,7 @@ function fieldLabel(name: string | undefined): string {
     cooperationBenefits: "合作权益",
     bloggerLink: "主页链接",
     platform: "平台",
+    "selectedWorkflow.trackingNumber": "物流单号",
   };
   return mapped[raw] || raw || "字段";
 }
@@ -1470,6 +1472,9 @@ function contextText(order: OrderDoc, project: ProjectDoc | null): string {
   if (order.publishTime?.trim()) {
     lines.push(`发布时间：${order.publishTime.trim()}`);
   }
+  if (order.trackingNumber?.trim()) {
+    lines.push(`物流单号：${order.trackingNumber.trim()}`);
+  }
   if (order.projectId) {
     lines.push(`项目 ID：${order.projectId}`, `项目会话：${projectThreadId(order.projectId)}`);
   }
@@ -1500,6 +1505,7 @@ function contextFingerprint(order: OrderDoc, project: ProjectDoc | null): unknow
     publish: linkList(order.publishLinks),
     owner: order.deliveryOwner ?? "",
     published: order.publishTime ?? "",
+    ...(order.trackingNumber?.trim() ? { tracking: order.trackingNumber.trim() } : {}),
     // 没显示徽章时不放键。否则已经同步过、没标待客户反馈的订单会整批再写一遍上下文。
     ...(showsAwaitingCustomerFeedback(order.status, order.awaitingCustomerFeedback)
       ? { awaiting: awaitingFeedbackNote(order) }

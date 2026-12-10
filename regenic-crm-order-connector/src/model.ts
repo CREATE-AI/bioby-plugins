@@ -83,6 +83,8 @@ export interface OrderDoc {
   selectedTime?: string;
   /** selectedWorkflow.publishTime。 */
   publishTime?: string;
+  /** selectedWorkflow.trackingNumber。公司或客户寄给达人的物流单号。 */
+  trackingNumber?: string;
   isDeleted?: boolean;
   createdTime?: string;
   updatedTime?: string;
