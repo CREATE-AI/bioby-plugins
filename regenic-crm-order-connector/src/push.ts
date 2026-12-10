@@ -359,6 +359,7 @@ export function startDeliveryPush(input: {
    * drop：不推进，并从已见名单去掉。sync：照常推进。
    */
   skipGone?: (orderId: string) => Promise<GoneAction>;
+  rememberedIds?: () => readonly string[];
 }): void {
   startLoop({
     installation: input.installation,
@@ -367,6 +368,7 @@ export function startDeliveryPush(input: {
     source: SOURCE,
     list: input.listHeads,
     skipGone: input.skipGone,
+    rememberedIds: input.rememberedIds,
     pushOne: async (row, signal) => {
       let status = row.status;
       await pushPages({
@@ -466,6 +468,8 @@ function startLoop(input: {
   skip?: (row: { id: string; status?: string }) => boolean;
   onSkip?: (row: { id: string; status?: string }) => Promise<void>;
   skipGone?: (orderId: string) => Promise<GoneAction>;
+  /** 目录里已经导入、但推送名单里暂时没有的订单。按订单 id 补回来继续写。 */
+  rememberedIds?: () => readonly string[];
   pushOne: (row: { id: string; status?: string }, signal: AbortSignal) => Promise<void>;
 }): void {
   if (runs.has(input.installation.id)) {
@@ -484,6 +488,11 @@ function startLoop(input: {
         const current = new Set(heads.map((row) => row.id));
         const seen = loadSeen(installationId);
         const gone = [...seen].filter((id) => !current.has(id)).map((id) => ({ id }));
+        for (const id of input.rememberedIds?.() ?? []) {
+          if (!current.has(id) && !seen.has(id)) {
+            gone.push({ id });
+          }
+        }
         const kept = new Set(current);
         const skipped = input.onSkip ? heads.filter((row) => input.skip?.(row) === true) : [];
         const active = heads.filter((row) => !input.skip?.(row));

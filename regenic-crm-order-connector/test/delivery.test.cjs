@@ -880,6 +880,23 @@ test("a paused order stays in the directory and a finished end can leave", async
   assert.deepEqual(memory.previousIds, ["stay", "paused"]);
 });
 
+test("an imported order stays in the directory after it leaves the selected list", async () => {
+  const memory = freshDirectoryMemory(0);
+  memory.previousIds = ["stay", "old"];
+  const page = await listDirectoryPage({
+    cursor: JSON.stringify({ v: 2, afterId: null, seen: [], emitted: [], scanDone: false }),
+    concurrency: 10,
+    now: 5_000,
+    memory,
+    restartWaitMs: 1_000,
+    listOpenIds: async () => [{ id: "stay", nickname: "小明" }],
+    retain: async (missing) => missing,
+    needsEnd: async () => [],
+  });
+  assert.equal(page.complete, true);
+  assert.deepEqual(memory.previousIds, ["stay", "old"]);
+});
+
 test("an open order leaving the recent list does not hold the directory", async () => {
   const open = { status: "FOLLOWING", inDeliveryView: true, isDeleted: false };
   const ended = { status: "ABANDONED", inDeliveryView: true, isDeleted: false };

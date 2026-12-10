@@ -24,7 +24,6 @@ import {
   markDeliveryEndWritten,
   pageSelectedHeads,
   rememberDirectoryState,
-  type DirectoryMemory,
 } from "./directory";
 import { deliveryLocaleTables } from "./locales";
 import {
@@ -135,17 +134,10 @@ export const crmDeliverySyncDriver: ChannelDriver = {
               concurrency: concurrencyOf(installation),
               now: Date.now(),
               memory: state,
-              // 指定状态：未选的进行中状态留在目录里。
-              // 最新、自选、全部：还开着的订单离开名单不卡住目录。
-              // 已外提以后：提报状态仍是审核中的，同样不卡住。推送不会给它写结束。
-              // 已结束、删除、两个视图都离开、或库里没有的，都要等结束步骤写完。
-              needsEnd: mode === "status"
-                ? (missing) => ordersAwaitingEnd(store, installation.config, missing, state)
-                : (missing) => ordersBlockingDirectory(store, missing, mode === "after_external"),
-              retain: mode === "status"
-                ? (missing) => ordersToRetain(store, installation.config, missing, state)
-                : undefined,
-              labelIds: mode === "status" ? (ids) => deliveryMemberLabels(store, ids) : undefined,
+              // 范围配置只决定新导入哪些订单。已经导入的留在目录里，推送按订单 id 继续写。
+              needsEnd: async () => [],
+              retain: async (missing) => missing,
+              labelIds: (ids) => deliveryMemberLabels(store, ids),
               listOpenIds: async (afterId, limit) => {
                 if (mode === "all" || mode === "after_external" || mode === "status") {
                   return store.listOpenIds(
@@ -568,27 +560,9 @@ function deliveryPushInput(
     concurrency: concurrencyOf(installation),
     pageSize: ORDER_PAGE_SIZE,
     keepExternalSubmit: selectionOf(installation.config) === "after_external",
-    skipGone: async (orderId: string) => {
-      const config = installation.config;
-      const selection = selectionOf(config);
-      const brands = brandQueryIds(config);
-      if (selection !== "status") {
-        return "sync";
-      }
-      if (brands && brands.length === 0) {
-        return "drop";
-      }
-      const store = await open();
-      const scope = await store.orderBrandProject(orderId, brands, projectQueryIds(config));
-      const order = scope === "missing" ? null : await store.readOrder(orderId);
-      return goneAction({
-        selection,
-        brandIds: brands,
-        scope,
-        order,
-        selected: statusCodesOf(config),
-      });
-    },
+    // 已经导入的订单不在这一轮范围内时，仍按订单 id 留下并继续写。
+    skipGone: async (): Promise<GoneAction> => "watch",
+    rememberedIds: () => deliveryDirectoryState(installation.id).previousIds ?? [],
     listHeads: async () => {
       const brands = brandQueryIds(installation.config);
       if (brands && brands.length === 0) {
@@ -772,37 +746,6 @@ export function keepInDirectory(input: {
   return orderNeedsClose(input.order);
 }
 
-async function classifyLeft(
-  store: DeliveryStore,
-  config: Record<string, unknown>,
-  ids: string[],
-): Promise<Array<{ id: string; action: GoneAction; order: { status?: string; isDeleted?: boolean; inDeliveryView?: boolean } | null }>> {
-  const brands = brandQueryIds(config);
-  if (brands && brands.length === 0) {
-    return [];
-  }
-  const selected = statusCodesOf(config);
-  const projects = projectQueryIds(config);
-  const rows = [];
-  for (const row of await store.listOrderLeaves(ids, brands, projects)) {
-    if (row.scope === "out") {
-      continue;
-    }
-    rows.push({
-      id: row.id,
-      order: row.order,
-      action: goneAction({
-        selection: "status",
-        brandIds: brands,
-        scope: row.scope,
-        order: row.order,
-        selected,
-      }),
-    });
-  }
-  return rows;
-}
-
 /**
  * 还开着的订单离开名单不挡目录。要写结束的才留下等。
  * 已外提以后，提报状态仍是审核中的订单推送会继续开着，交付状态没结束就不挡。
@@ -858,41 +801,6 @@ async function deliveryMemberLabels(store: DeliveryStore, ids: string[]): Promis
     labels[id] = deliveryMemberLabel({ id, nickname: order.nickname, projectName: project?.name });
   }
   return labels;
-}
-
-async function ordersToRetain(
-  store: DeliveryStore,
-  config: Record<string, unknown>,
-  ids: string[],
-  state: DirectoryMemory,
-): Promise<string[]> {
-  const endWritten = state.endWritten;
-  const retained: string[] = [];
-  for (const row of await classifyLeft(store, config, ids)) {
-    if (row.action === "watch") {
-      endWritten.delete(row.id);
-    }
-    if (keepInDirectory({ action: row.action, order: row.order, endWritten: endWritten.has(row.id) })) {
-      retained.push(row.id);
-    }
-  }
-  return retained;
-}
-
-async function ordersAwaitingEnd(
-  store: DeliveryStore,
-  config: Record<string, unknown>,
-  ids: string[],
-  state: DirectoryMemory,
-): Promise<string[]> {
-  const endWritten = state.endWritten;
-  const waiting: string[] = [];
-  for (const row of await classifyLeft(store, config, ids)) {
-    if (row.action === "sync" && orderNeedsClose(row.order) && !endWritten.has(row.id)) {
-      waiting.push(row.id);
-    }
-  }
-  return waiting;
 }
 
 /**
