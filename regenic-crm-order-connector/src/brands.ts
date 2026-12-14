@@ -176,9 +176,13 @@ function choiceText(option: { value: string; label: CopyRef; title?: string }): 
   return `${label}\n${option.title ?? ""}\n${option.value}`;
 }
 
-/** 已保存的编号放到最前，名称仍用数据库里的那条。搜索时不打乱结果。 */
-function echoSelected<T extends { value: string }>(options: T[], selected: readonly string[] | undefined): T[] {
-  const wanted = uniqueStrings(selected);
+/** 已保存的编号紧跟在「全部」后面，名称仍用数据库里的那条。搜索时不打乱结果。 */
+function echoSelected<T extends { value: string; kind?: string }>(
+  options: T[],
+  selected: readonly string[] | undefined,
+): T[] {
+  const all = options.filter((option) => option.kind === "all");
+  const wanted = uniqueStrings(selected).filter((id) => !all.some((option) => option.value === id));
   if (wanted.length === 0) {
     return options;
   }
@@ -191,5 +195,6 @@ function echoSelected<T extends { value: string }>(options: T[], selected: reado
     return options;
   }
   const pinnedIds = new Set(pinned.map((option) => option.value));
-  return [...pinned, ...options.filter((option) => !pinnedIds.has(option.value))];
+  const rest = options.filter((option) => option.kind !== "all" && !pinnedIds.has(option.value));
+  return [...all, ...pinned, ...rest];
 }

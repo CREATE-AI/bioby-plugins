@@ -147,6 +147,12 @@ test("brand ids keep one copy and paging can search", () => {
   ], undefined, undefined, 2, ["3"]);
   assert.deepEqual(echoed.options.map((option) => option.value), ["3", "1"]);
   assert.equal(echoed.next_cursor, "2");
+  const pinnedAll = pageChoices([
+    { value: "*", label: { literal: "全部项目" }, kind: "all" },
+    { value: "p1", label: { literal: "vivi-261126测试" } },
+    { value: "p2", label: { literal: "vivi-测试1211" } },
+  ], undefined, undefined, 50, ["p1", "p2"]);
+  assert.deepEqual(pinnedAll.options.map((option) => option.value), ["*", "p1", "p2"]);
   const searched = pageChoices([
     { value: "1", label: { literal: "阿尔法" } },
     { value: "2", label: { literal: "贝塔" } },
