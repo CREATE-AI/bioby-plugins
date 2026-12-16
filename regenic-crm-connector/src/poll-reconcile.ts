@@ -78,7 +78,13 @@ export async function finalizeOpenWindowPoll<T extends { id: string }>(input: {
     const stillPending = uniqueIds(
       applied.filter((id) => seenAfterLate[id] !== undefined),
     );
-    const nextCursor = formatSeenCursor(input.scope, seenAfterLate, stillPending, page);
+    const nextCursor = formatSeenCursor(
+      input.scope,
+      seenAfterLate,
+      stillPending,
+      page,
+      input.storeKey,
+    );
     return input.toPollResult({
       connectorId: input.connectorId,
       orgId: input.orgId,

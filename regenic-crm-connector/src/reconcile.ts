@@ -6,6 +6,7 @@ import {
   type IngestRecord,
   type PollResult,
 } from "@regenic/domain";
+import { resolveWatermarkCursor, watermarkCursor } from "./cursor-watermark";
 import type { CrmScope } from "./locators";
 
 export interface SeenCursor {
@@ -36,8 +37,12 @@ export function parseSeenCursorState(
   if (!cursor?.value) {
     return { seen: {}, pendingRelease: [], listPage: 0 };
   }
+  const stored = resolveWatermarkCursor(cursor.value) ?? cursor.value;
   try {
-    const parsed = JSON.parse(cursor.value) as Partial<SeenCursor>;
+    const parsed = JSON.parse(stored) as Omit<Partial<SeenCursor>, "v"> & { v?: number };
+    if (parsed.v === 4) {
+      return { seen: {}, pendingRelease: [], listPage: 0 };
+    }
     if (
       (parsed.v !== 1 && parsed.v !== 2 && parsed.v !== 3) ||
       parsed.scope !== scope ||
@@ -76,6 +81,7 @@ export function formatSeenCursor(
   seen: Record<string, string>,
   pendingRelease: string[] = [],
   listPage = 0,
+  owner?: string,
 ): string {
   const pending = uniquePendingRelease(pendingRelease);
   const page = listPage > 0 ? listPage : 0;
@@ -86,7 +92,7 @@ export function formatSeenCursor(
     ...(pending.length > 0 ? { pendingRelease: pending } : {}),
     ...(page > 0 ? { listPage: page } : {}),
   };
-  return JSON.stringify(cursor);
+  return watermarkCursor(owner, JSON.stringify(cursor));
 }
 
 /** Ingest every occupying row on this page. seen is membership, not a run cap. */
