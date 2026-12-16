@@ -37,7 +37,10 @@ export class CrmOrderPollConnector {
     this.now = options.now ?? (() => new Date().toISOString());
   }
 
-  async poll(cursor: ConnectorCursor | null): Promise<PollResult> {
+  async poll(
+    cursor: ConnectorCursor | null,
+    options?: { older?: boolean },
+  ): Promise<PollResult> {
     const scope = crmScopeOf(this.client.hasToken);
     const storeKey = openWindowStoreKey(this.options.connector_id, scope, "order");
     const { seen, listPage } = parseSeenCursorState(cursor, scope);
@@ -87,6 +90,7 @@ export class CrmOrderPollConnector {
         }),
       foldThreadId: orderThreadId,
       hideThread: this.options.hideThread,
+      cursorOwner: `${storeKey}:${options?.older ? "history" : "live"}`,
       connectorId: this.options.connector_id,
       orgId: this.options.org_id,
       receivedAt: this.now(),

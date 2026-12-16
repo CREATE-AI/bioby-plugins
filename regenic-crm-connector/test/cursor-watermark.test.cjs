@@ -3,7 +3,8 @@ const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { describe, it, after } = require("node:test");
-const { formatSeenCursor, parseSeenCursorState } = require("../dist");
+const { finalizeOpenWindowPoll, formatSeenCursor, parseSeenCursorState } = require("../dist");
+const { OpenWindowLedger } = require("../dist/open-window");
 const {
   CursorWatermarkError,
   forgetSeenCursorMemory,
@@ -76,6 +77,69 @@ describe("push watermark cursor", () => {
       () => parseSeenCursorState({ value: cursor }, "all"),
       (error) => error instanceof CursorWatermarkError,
     );
+  });
+
+  it("drops snapshots that are neither the resumed cursor nor the latest write", () => {
+    const owner = "ops-bound:ops:all";
+    const first = formatSeenCursor("all", largeSeen("a"), [], 0, owner);
+    const second = formatSeenCursor("all", largeSeen("b"), [], 0, owner);
+    forgetSeenCursorMemory();
+    parseSeenCursorState({ value: second }, "all");
+    const third = formatSeenCursor("all", largeSeen("c"), [], 0, owner);
+    forgetSeenCursorMemory();
+    assert.equal(Object.keys(parseSeenCursorState({ value: second }, "all").seen).length, 100);
+    assert.throws(
+      () => parseSeenCursorState({ value: first }, "all"),
+      (error) => error instanceof CursorWatermarkError,
+    );
+    assert.equal(Object.keys(parseSeenCursorState({ value: third }, "all").seen).length, 100);
+  });
+
+  it("keeps a ledger release when the cursor body cannot be stored", async () => {
+    const blocked = path.join(directory, "blocked-release");
+    writeFileSync(blocked, "not-a-directory");
+    const previous = process.env.REGENIC_CRM_CURSOR_DIR;
+    process.env.REGENIC_CRM_CURSOR_DIR = blocked;
+    const ledger = new OpenWindowLedger();
+    ledger.release("task-done");
+    try {
+      await assert.rejects(
+        () =>
+          finalizeOpenWindowPoll({
+            cursor: null,
+            scope: "all",
+            storeKey: "ops-release:ops:all",
+            seen: largeSeen("e"),
+            ledger,
+            preDrop: [],
+            listed: [],
+            listOk: true,
+            listPage: 0,
+            pageSize: 100,
+            occupies: () => true,
+            skipOccupying: new Set(),
+            confirmMaybeGone: async () => [],
+            toLiveItems: () => [],
+            foldThreadId: (id) => id,
+            connectorId: "ops-1",
+            orgId: "local",
+            receivedAt: "2026-08-26T00:00:00.000Z",
+            selectListedLive: (listed) => ({
+              live: listed,
+              maybeGone: [],
+              releaseFromSeen: [],
+            }),
+            toPollResult: (input) => ({
+              batch: { records: input.records, next_cursor: input.nextCursor },
+              next_cursor: input.nextCursor,
+            }),
+          }),
+        (error) => error instanceof CursorWatermarkError,
+      );
+      assert.equal(ledger.peek().has("task-done"), true);
+    } finally {
+      process.env.REGENIC_CRM_CURSOR_DIR = previous;
+    }
   });
 
   it("does not publish a pointer when the body cannot be stored", () => {

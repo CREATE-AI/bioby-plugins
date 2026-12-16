@@ -5,7 +5,6 @@ import {
   readdirSync,
   renameSync,
   rmSync,
-  statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -17,11 +16,10 @@ export const PUSH_WATERMARK_MAX = 4096;
 
 const REF = /^[a-f0-9]{32}$/;
 const OWNER = /^[A-Za-z0-9._:-]{1,200}$/;
-const KEPT_SNAPSHOTS = 32;
 
 const memory = new Map<string, string>();
-/** Refs the kernel has already handed back. Those files stay until a newer ack replaces them. */
-const pinnedByOwner = new Map<string, Set<string>>();
+/** The cursor core resumed, and the newest body not yet known to be acked. */
+const holds = new Map<string, { loaded?: string; written?: string }>();
 
 export class CursorWatermarkError extends Error {
   constructor(message: string) {
@@ -64,7 +62,7 @@ export function resolveWatermarkCursor(cursor: string): string | undefined {
 /** Drop the in-process copy so the next read has to use the stored body. */
 export function forgetSeenCursorMemory(): void {
   memory.clear();
-  pinnedByOwner.clear();
+  holds.clear();
 }
 
 function remember(owner: string, ref: string, body: string): void {
@@ -84,9 +82,12 @@ function remember(owner: string, ref: string, body: string): void {
     const detail = error instanceof Error ? error.message : "unknown write error";
     throw new CursorWatermarkError(`cannot store CRM cursor ${ref}: ${detail}`);
   }
+  const hold = holds.get(owner) ?? {};
+  hold.written = ref;
+  holds.set(owner, hold);
   memory.set(cacheKey(owner, ref), body);
   try {
-    retainSnapshots(dir, owner, ref);
+    retainSnapshots(dir, owner);
   } catch {
     // The new body is already on disk. Cleanup can wait for the next poll.
   }
@@ -96,7 +97,7 @@ function load(owner: string, ref: string): string | undefined {
   const key = cacheKey(owner, ref);
   const cached = memory.get(key);
   if (cached) {
-    pin(owner, ref);
+    noteLoaded(owner, ref);
     return cached;
   }
   try {
@@ -108,35 +109,39 @@ function load(owner: string, ref: string): string | undefined {
     const now = new Date();
     utimesSync(file, now, now);
     memory.set(key, body);
-    pin(owner, ref);
+    noteLoaded(owner, ref);
     return body;
   } catch {
     return undefined;
   }
 }
 
-function retainSnapshots(dir: string, owner: string, writtenRef: string): void {
-  const pinned = pinnedByOwner.get(owner) ?? new Set<string>();
-  const files = readdirSync(dir)
-    .filter((name) => name.endsWith(".json"))
-    .map((name) => {
-      const file = path.join(dir, name);
-      return { name, file, mtime: statSync(file).mtimeMs };
-    })
-    .sort((left, right) => right.mtime - left.mtime);
-  files.forEach((file, index) => {
-    const ref = file.name.slice(0, -".json".length);
-    if (ref === writtenRef || pinned.has(ref) || index < KEPT_SNAPSHOTS) {
-      return;
-    }
-    rmSync(file.file, { force: true });
-  });
+function noteLoaded(owner: string, ref: string): void {
+  const hold = holds.get(owner) ?? {};
+  hold.loaded = ref;
+  holds.set(owner, hold);
 }
 
-function pin(owner: string, ref: string): void {
-  const pins = pinnedByOwner.get(owner) ?? new Set<string>();
-  pins.add(ref);
-  pinnedByOwner.set(owner, pins);
+function retainSnapshots(dir: string, owner: string): void {
+  const hold = holds.get(owner);
+  const keep = new Set<string>();
+  if (hold?.loaded) {
+    keep.add(hold.loaded);
+  }
+  if (hold?.written) {
+    keep.add(hold.written);
+  }
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".json")) {
+      continue;
+    }
+    const ref = name.slice(0, -".json".length);
+    if (keep.has(ref)) {
+      continue;
+    }
+    rmSync(path.join(dir, name), { force: true });
+    memory.delete(cacheKey(owner, ref));
+  }
 }
 
 function readPointer(cursor: string): { owner: string; ref: string } | undefined {

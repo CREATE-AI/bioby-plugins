@@ -61,6 +61,8 @@ export async function finalizeOpenWindowPoll<T extends { id: string }>(input: {
   connectorId: string;
   orgId: string;
   receivedAt: string;
+  /** Directory for an oversized cursor. Separate from the release ledger key. */
+  cursorOwner?: string;
   selectListedLive: typeof import("./reconcile").selectListedLive;
   toPollResult: typeof import("./reconcile").toPollResult;
 }) {
@@ -73,8 +75,6 @@ export async function finalizeOpenWindowPoll<T extends { id: string }>(input: {
     if (late.length > 0) {
       await foldGoneIds(late, input.hideThread, input.foldThreadId);
     }
-    takeDurableOpenWindowReleases(input.storeKey);
-    input.ledger?.drain();
     const stillPending = uniqueIds(
       applied.filter((id) => seenAfterLate[id] !== undefined),
     );
@@ -83,8 +83,10 @@ export async function finalizeOpenWindowPoll<T extends { id: string }>(input: {
       seenAfterLate,
       stillPending,
       page,
-      input.storeKey,
+      input.cursorOwner ?? input.storeKey,
     );
+    takeDurableOpenWindowReleases(input.storeKey);
+    input.ledger?.drain();
     return input.toPollResult({
       connectorId: input.connectorId,
       orgId: input.orgId,
