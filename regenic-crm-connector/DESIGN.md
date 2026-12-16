@@ -162,7 +162,7 @@ metadata 可另存结构化 JSON，P0 验收不依赖桌面能画 JSON。
 
 ## 10. 拉取、范围、对账
 
-新消息由连接器自己推给内核，不再等内核来拉最新一页。安装激活时 `startInstallation` 先挂上本队列的单流，再调用 `host.livePush.start`：尾巴用上次 ack 的水位 `poll` 最新一页，有记录就 `host.push`。内核按 `(source, external_id)` 去重，只有落盘成功才回写水位。`stopInstallation` 停掉这条尾巴。重启后 `mountCatalogStreams` 把已保存的目录流挂回内存，尾巴不用等人打开会话。目录刷新和历史回补仍走原来的 poll。没有新增或修订时，流上 `pace.idle_ms` 为 15 秒，避免对沉重的待审列表空转。内核把 `next_cursor` 当作 push 水位，最长 4096 字符。待审集合超长时，水位只留一个短指针，完整 `seen` 写在连接器旁边，重启后仍能对上。两条队列各用自己的 installation，互不调用。
+新消息由连接器自己推给内核，不再等内核来拉最新一页。安装激活时 `startInstallation` 先挂上本队列的单流，再调用 `host.livePush.start`：尾巴用上次 ack 的水位 `poll` 最新一页，有记录就 `host.push`。内核按 `(source, external_id)` 去重，只有落盘成功才回写水位。`stopInstallation` 停掉这条尾巴。重启后 `mountCatalogStreams` 把已保存的目录流挂回内存，尾巴不用等人打开会话。目录刷新和历史回补仍走原来的 poll。没有新增或修订时，流上 `pace.idle_ms` 为 15 秒，避免对沉重的待审列表空转。内核把 `next_cursor` 当作 push 水位，最长 4096 字符。待审集合超长时，水位只留一个短指针，完整 `seen` 写在 `~/.regenic/crm-connector/cursors`（可用 `REGENIC_CRM_CURSOR_DIR` 改位置）。正文写失败或读不回时，这一轮 poll 直接失败并沿用上一水位，不会把 `seen` 清掉。已经交还给内核的那份正文会保留到下一次成功续上。两条队列各用自己的 installation，互不调用。
 
 ### 10.1 过滤
 

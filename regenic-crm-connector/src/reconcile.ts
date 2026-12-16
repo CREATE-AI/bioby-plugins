@@ -6,7 +6,11 @@ import {
   type IngestRecord,
   type PollResult,
 } from "@regenic/domain";
-import { resolveWatermarkCursor, watermarkCursor } from "./cursor-watermark";
+import {
+  CursorWatermarkError,
+  resolveWatermarkCursor,
+  watermarkCursor,
+} from "./cursor-watermark";
 import type { CrmScope } from "./locators";
 
 export interface SeenCursor {
@@ -37,11 +41,21 @@ export function parseSeenCursorState(
   if (!cursor?.value) {
     return { seen: {}, pendingRelease: [], listPage: 0 };
   }
-  const stored = resolveWatermarkCursor(cursor.value) ?? cursor.value;
+  let stored: string;
+  try {
+    stored = resolveWatermarkCursor(cursor.value) ?? cursor.value;
+  } catch (error) {
+    if (error instanceof CursorWatermarkError) {
+      throw error;
+    }
+    return { seen: {}, pendingRelease: [], listPage: 0 };
+  }
   try {
     const parsed = JSON.parse(stored) as Omit<Partial<SeenCursor>, "v"> & { v?: number };
     if (parsed.v === 4) {
-      return { seen: {}, pendingRelease: [], listPage: 0 };
+      throw new CursorWatermarkError(
+        "CRM cursor pointer did not resolve; refusing to clear the seen set",
+      );
     }
     if (
       (parsed.v !== 1 && parsed.v !== 2 && parsed.v !== 3) ||
@@ -64,7 +78,10 @@ export function parseSeenCursorState(
         ? parsed.listPage
         : 0;
     return { seen, pendingRelease, listPage };
-  } catch {
+  } catch (error) {
+    if (error instanceof CursorWatermarkError) {
+      throw error;
+    }
     return { seen: {}, pendingRelease: [], listPage: 0 };
   }
 }

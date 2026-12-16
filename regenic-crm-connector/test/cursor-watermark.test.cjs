@@ -1,10 +1,14 @@
 const assert = require("node:assert/strict");
-const { mkdtempSync, rmSync } = require("node:fs");
+const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { describe, it, after } = require("node:test");
 const { formatSeenCursor, parseSeenCursorState } = require("../dist");
-const { forgetSeenCursorMemory, PUSH_WATERMARK_MAX } = require("../dist/cursor-watermark");
+const {
+  CursorWatermarkError,
+  forgetSeenCursorMemory,
+  PUSH_WATERMARK_MAX,
+} = require("../dist/cursor-watermark");
 
 const previousDir = process.env.REGENIC_CRM_CURSOR_DIR;
 const directory = mkdtempSync(path.join(tmpdir(), "crm-cursor-"));
@@ -51,4 +55,50 @@ describe("push watermark cursor", () => {
     assert.equal(fromDisk.seen["00000000-0000-4000-8000-000000000099"], "a".repeat(32));
     assert.equal(parseSeenCursorState({ value: cursor }, "scoped").seen["00000000-0000-4000-8000-000000000000"], undefined);
   });
+
+  it("keeps the acked cursor body when a later snapshot is written", () => {
+    const first = formatSeenCursor("all", largeSeen("a"), [], 0, "ops-keep:ops:all");
+    forgetSeenCursorMemory();
+    parseSeenCursorState({ value: first }, "all");
+    formatSeenCursor("all", largeSeen("b"), [], 0, "ops-keep:ops:all");
+    forgetSeenCursorMemory();
+    const restored = parseSeenCursorState({ value: first }, "all");
+    assert.equal(Object.keys(restored.seen).length, 100);
+    assert.equal(Object.values(restored.seen)[0], "a".repeat(32));
+  });
+
+  it("refuses to clear seen when the cursor body is gone", () => {
+    const cursor = formatSeenCursor("all", largeSeen("c"), [], 0, "ops-missing:ops:all");
+    const pointer = JSON.parse(cursor);
+    rmSync(path.join(directory, "ops-missing_ops_all", `${pointer.ref}.json`), { force: true });
+    forgetSeenCursorMemory();
+    assert.throws(
+      () => parseSeenCursorState({ value: cursor }, "all"),
+      (error) => error instanceof CursorWatermarkError,
+    );
+  });
+
+  it("does not publish a pointer when the body cannot be stored", () => {
+    const blocked = path.join(directory, "blocked");
+    writeFileSync(blocked, "not-a-directory");
+    const previous = process.env.REGENIC_CRM_CURSOR_DIR;
+    process.env.REGENIC_CRM_CURSOR_DIR = blocked;
+    try {
+      assert.throws(
+        () => formatSeenCursor("all", largeSeen("d"), [], 0, "ops-1:ops:all"),
+        (error) => error instanceof CursorWatermarkError,
+      );
+    } finally {
+      process.env.REGENIC_CRM_CURSOR_DIR = previous;
+    }
+  });
 });
+
+function largeSeen(fill) {
+  const seen = {};
+  for (let index = 0; index < 100; index += 1) {
+    const id = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+    seen[id] = fill.repeat(32);
+  }
+  return seen;
+}
