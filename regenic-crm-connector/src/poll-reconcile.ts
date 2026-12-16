@@ -63,17 +63,43 @@ export async function finalizeOpenWindowPoll<T extends { id: string }>(input: {
   receivedAt: string;
   /** Directory for an oversized cursor. Separate from the release ledger key. */
   cursorOwner?: string;
+  /** From `beginCursorPoll`. An older poll must not publish over a newer one. */
+  pollGeneration?: number;
+  signal?: AbortSignal;
   selectListedLive: typeof import("./reconcile").selectListedLive;
   toPollResult: typeof import("./reconcile").toPollResult;
 }) {
   const drop = uniqueIds([...input.preDrop, ...peekLiveReleases(input.storeKey, input.ledger)]);
+  const abandoned = () => {
+    if (!input.signal?.aborted) {
+      return undefined;
+    }
+    // The live tail already dropped this attempt. Resolving avoids an
+    // unhandled rejection, and skipping the write leaves the acked body.
+    return input.toPollResult({
+      connectorId: input.connectorId,
+      orgId: input.orgId,
+      receivedAt: input.receivedAt,
+      cursor: input.cursor?.value,
+      nextCursor: input.cursor?.value ?? "",
+      records: [],
+    });
+  };
   const finish = async (nextSeen: Record<string, string>, records: IngestRecord[], page: number) => {
+    const stopped = abandoned();
+    if (stopped) {
+      return stopped;
+    }
     const already = new Set(drop);
     const late = peekLiveReleases(input.storeKey, input.ledger).filter((id) => !already.has(id));
     const applied = uniqueIds([...drop, ...late]);
     const seenAfterLate = omitSeenIds(nextSeen, late);
     if (late.length > 0) {
       await foldGoneIds(late, input.hideThread, input.foldThreadId);
+    }
+    const stoppedLate = abandoned();
+    if (stoppedLate) {
+      return stoppedLate;
     }
     const stillPending = uniqueIds(
       applied.filter((id) => seenAfterLate[id] !== undefined),
@@ -84,6 +110,7 @@ export async function finalizeOpenWindowPoll<T extends { id: string }>(input: {
       stillPending,
       page,
       input.cursorOwner ?? input.storeKey,
+      input.pollGeneration,
     );
     takeDurableOpenWindowReleases(input.storeKey);
     input.ledger?.drain();

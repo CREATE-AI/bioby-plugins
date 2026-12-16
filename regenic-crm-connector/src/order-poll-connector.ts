@@ -10,6 +10,7 @@ import { uniqueIds, type OpenWindowLedger, openWindowStoreKey } from "./open-win
 import { CRM_SOURCE, crmScopeOf, orderThreadId } from "./locators";
 import { orderRecord } from "./records";
 import { collectPendingReleases, finalizeOpenWindowPoll } from "./poll-reconcile";
+import { beginCursorPoll } from "./cursor-watermark";
 import {
   parseSeenCursorState,
   revisionOf,
@@ -39,10 +40,12 @@ export class CrmOrderPollConnector {
 
   async poll(
     cursor: ConnectorCursor | null,
-    options?: { older?: boolean },
+    options?: { older?: boolean; signal?: AbortSignal },
   ): Promise<PollResult> {
     const scope = crmScopeOf(this.client.hasToken);
     const storeKey = openWindowStoreKey(this.options.connector_id, scope, "order");
+    const cursorOwner = `${storeKey}:${options?.older ? "history" : "live"}`;
+    const pollGeneration = beginCursorPoll(cursorOwner);
     const { seen, listPage } = parseSeenCursorState(cursor, scope);
     const pendingRelease = await collectPendingReleases({
       cursor,
@@ -90,7 +93,9 @@ export class CrmOrderPollConnector {
         }),
       foldThreadId: orderThreadId,
       hideThread: this.options.hideThread,
-      cursorOwner: `${storeKey}:${options?.older ? "history" : "live"}`,
+      cursorOwner,
+      pollGeneration,
+      signal: options?.signal,
       connectorId: this.options.connector_id,
       orgId: this.options.org_id,
       receivedAt: this.now(),

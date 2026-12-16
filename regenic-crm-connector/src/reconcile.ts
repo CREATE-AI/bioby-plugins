@@ -99,6 +99,7 @@ export function formatSeenCursor(
   pendingRelease: string[] = [],
   listPage = 0,
   owner?: string,
+  pollGeneration?: number,
 ): string {
   const pending = uniquePendingRelease(pendingRelease);
   const page = listPage > 0 ? listPage : 0;
@@ -109,7 +110,7 @@ export function formatSeenCursor(
     ...(pending.length > 0 ? { pendingRelease: pending } : {}),
     ...(page > 0 ? { listPage: page } : {}),
   };
-  return watermarkCursor(owner, JSON.stringify(cursor));
+  return watermarkCursor(owner, JSON.stringify(cursor), pollGeneration);
 }
 
 /** Ingest every occupying row on this page. seen is membership, not a run cap. */

@@ -6,6 +6,7 @@ const { describe, it, after } = require("node:test");
 const { finalizeOpenWindowPoll, formatSeenCursor, parseSeenCursorState } = require("../dist");
 const { OpenWindowLedger } = require("../dist/open-window");
 const {
+  beginCursorPoll,
   CursorWatermarkError,
   forgetSeenCursorMemory,
   PUSH_WATERMARK_MAX,
@@ -77,6 +78,69 @@ describe("push watermark cursor", () => {
       () => parseSeenCursorState({ value: cursor }, "all"),
       (error) => error instanceof CursorWatermarkError,
     );
+  });
+
+  it("does not let a late poll delete a watermark already published", () => {
+    const owner = "ops-race:ops:all";
+    const resumed = beginCursorPoll(owner);
+    const kernel = formatSeenCursor("all", largeSeen("a"), [], 0, owner, resumed);
+    const first = beginCursorPoll(owner);
+    parseSeenCursorState({ value: kernel }, "all");
+    const published = formatSeenCursor("all", largeSeen("b"), [], 0, owner, first);
+    const second = beginCursorPoll(owner);
+    parseSeenCursorState({ value: kernel }, "all");
+    const latest = formatSeenCursor("all", largeSeen("c"), [], 0, owner, second);
+    assert.throws(
+      () => formatSeenCursor("all", largeSeen("d"), [], 0, owner, first),
+      (error) => error instanceof CursorWatermarkError,
+    );
+    forgetSeenCursorMemory();
+    assert.equal(Object.keys(parseSeenCursorState({ value: published }, "all").seen).length, 100);
+    assert.equal(Object.keys(parseSeenCursorState({ value: latest }, "all").seen).length, 100);
+    assert.equal(Object.keys(parseSeenCursorState({ value: kernel }, "all").seen).length, 100);
+  });
+
+  it("leaves the cursor untouched when the poll was already aborted", async () => {
+    const owner = "ops-abort:ops:all";
+    const cursor = formatSeenCursor("all", largeSeen("a"), [], 0, owner);
+    const ledger = new OpenWindowLedger();
+    ledger.release("task-done");
+    const signal = AbortSignal.abort();
+    const result = await finalizeOpenWindowPoll({
+      cursor: { value: cursor },
+      scope: "all",
+      storeKey: "ops-abort:ops:all",
+      cursorOwner: owner,
+      seen: largeSeen("a"),
+      ledger,
+      preDrop: [],
+      listed: [],
+      listOk: true,
+      listPage: 0,
+      pageSize: 100,
+      occupies: () => true,
+      skipOccupying: new Set(),
+      confirmMaybeGone: async () => [],
+      toLiveItems: () => [],
+      foldThreadId: (id) => id,
+      connectorId: "ops-1",
+      orgId: "local",
+      receivedAt: "2026-08-26T00:00:00.000Z",
+      signal,
+      selectListedLive: (listed) => ({
+        live: listed,
+        maybeGone: [],
+        releaseFromSeen: [],
+      }),
+      toPollResult: (input) => ({
+        batch: { records: input.records, next_cursor: input.nextCursor },
+        next_cursor: input.nextCursor,
+      }),
+    });
+    assert.equal(result.next_cursor, cursor);
+    assert.equal(ledger.peek().has("task-done"), true);
+    forgetSeenCursorMemory();
+    assert.equal(Object.keys(parseSeenCursorState({ value: cursor }, "all").seen).length, 100);
   });
 
   it("drops snapshots that are neither the resumed cursor nor the latest write", () => {

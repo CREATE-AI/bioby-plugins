@@ -18,8 +18,16 @@ const REF = /^[a-f0-9]{32}$/;
 const OWNER = /^[A-Za-z0-9._:-]{1,200}$/;
 
 const memory = new Map<string, string>();
-/** The cursor core resumed, and the newest body not yet known to be acked. */
-const holds = new Map<string, { loaded?: string; written?: string }>();
+/**
+ * Bodies a later poll must not delete: the cursor this process last resumed,
+ * and the recent watermarks it already published. One published body is not
+ * enough — a poll that resumed an older cursor can finish after a newer
+ * watermark was stored.
+ */
+const RECENT_PUBLISHED = 8;
+const holds = new Map<string, { loaded?: string; written: string[] }>();
+/** Latest poll started for an owner. An older poll must not publish or delete. */
+const pollGeneration = new Map<string, number>();
 
 export class CursorWatermarkError extends Error {
   constructor(message: string) {
@@ -35,13 +43,25 @@ export class CursorWatermarkError extends Error {
  * A pointer is returned only after the body is durable. A missing body throws
  * so the poll keeps the previous watermark instead of clearing `seen`.
  */
-export function watermarkCursor(owner: string | undefined, body: string): string {
+export function beginCursorPoll(owner: string | undefined): number {
+  const safeOwner = ownerKey(owner);
+  const next = (pollGeneration.get(safeOwner) ?? 0) + 1;
+  pollGeneration.set(safeOwner, next);
+  return next;
+}
+
+export function watermarkCursor(
+  owner: string | undefined,
+  body: string,
+  generation?: number,
+): string {
   if (body.length <= PUSH_WATERMARK_MAX) {
     return body;
   }
   const safeOwner = ownerKey(owner);
+  assertCurrentPoll(safeOwner, generation);
   const ref = createHash("sha256").update(`${safeOwner}\0${body}`).digest("hex").slice(0, 32);
-  remember(safeOwner, ref, body);
+  remember(safeOwner, ref, body, generation);
   return JSON.stringify({ v: 4, owner: safeOwner, ref });
 }
 
@@ -63,9 +83,16 @@ export function resolveWatermarkCursor(cursor: string): string | undefined {
 export function forgetSeenCursorMemory(): void {
   memory.clear();
   holds.clear();
+  pollGeneration.clear();
 }
 
-function remember(owner: string, ref: string, body: string): void {
+function remember(
+  owner: string,
+  ref: string,
+  body: string,
+  generation: number | undefined,
+): void {
+  assertCurrentPoll(owner, generation);
   const dir = path.join(cursorDirectory(), directoryName(owner));
   const target = path.join(dir, `${ref}.json`);
   const temporary = path.join(dir, `.${ref}.${process.pid}.tmp`);
@@ -82,14 +109,28 @@ function remember(owner: string, ref: string, body: string): void {
     const detail = error instanceof Error ? error.message : "unknown write error";
     throw new CursorWatermarkError(`cannot store CRM cursor ${ref}: ${detail}`);
   }
-  const hold = holds.get(owner) ?? {};
-  hold.written = ref;
+  assertCurrentPoll(owner, generation);
+  const hold = holds.get(owner) ?? { written: [] };
+  const written = hold.written ?? [];
+  hold.written = [...written.filter((item) => item !== ref), ref].slice(-RECENT_PUBLISHED);
   holds.set(owner, hold);
   memory.set(cacheKey(owner, ref), body);
   try {
     retainSnapshots(dir, owner);
-  } catch {
+  } catch (error) {
+    if (error instanceof CursorWatermarkError) {
+      throw error;
+    }
     // The new body is already on disk. Cleanup can wait for the next poll.
+  }
+}
+
+function assertCurrentPoll(owner: string, generation: number | undefined): void {
+  if (generation === undefined) {
+    return;
+  }
+  if (pollGeneration.get(owner) !== generation) {
+    throw new CursorWatermarkError("stale CRM poll; keeping the current cursor");
   }
 }
 
@@ -117,19 +158,16 @@ function load(owner: string, ref: string): string | undefined {
 }
 
 function noteLoaded(owner: string, ref: string): void {
-  const hold = holds.get(owner) ?? {};
+  const hold = holds.get(owner) ?? { written: [] };
   hold.loaded = ref;
   holds.set(owner, hold);
 }
 
 function retainSnapshots(dir: string, owner: string): void {
   const hold = holds.get(owner);
-  const keep = new Set<string>();
+  const keep = new Set<string>(hold?.written ?? []);
   if (hold?.loaded) {
     keep.add(hold.loaded);
-  }
-  if (hold?.written) {
-    keep.add(hold.written);
   }
   for (const name of readdirSync(dir)) {
     if (!name.endsWith(".json")) {
