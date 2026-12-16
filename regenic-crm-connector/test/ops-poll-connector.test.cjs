@@ -52,6 +52,22 @@ describe("CrmOpsPollConnector", () => {
     assert.equal(fetch.calls.length, 0);
   });
 
+  it("stops an aborted list and keeps the previous cursor", async () => {
+    const controller = new AbortController();
+    const { connector, fetch } = createConnector({
+      "GET /internal/regenic/pending-ops-tasks": ({ init }) => {
+        assert.equal(init.signal, controller.signal);
+        controller.abort();
+        throw new Error("aborted");
+      },
+    });
+    const cursor = formatSeenCursor("all", { "task-1": "rev-1" }, [], 2, "crm-ops:ops:all:live");
+    const result = await connector.poll({ value: cursor }, { signal: controller.signal });
+    assert.equal(result.next_cursor, cursor);
+    assert.equal(result.batch.records.length, 0);
+    assert.equal(fetch.calls.length, 1);
+  });
+
   it("creates a task record with enough body for DSH and does not complete", async () => {
     const { connector, fetch } = createConnector({
       "GET /internal/regenic/pending-ops-tasks": jsonResponse(200, {

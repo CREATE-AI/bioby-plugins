@@ -76,18 +76,15 @@ async function openHost() {
 }
 
 describe("CRM live push", () => {
-  it("keeps the tail timeout past the CRM HTTP deadline", () => {
-    assert.equal(crmLivePollTimeoutMs({}), 180_000);
+  it("does not deadline a multi-request poll unless asked", () => {
+    assert.equal(crmLivePollTimeoutMs({}), 0);
     assert.equal(
-      crmLivePollTimeoutMs({ REGENIC_CRM_REQUEST_TIMEOUT_MS: "90000" }),
-      150_000,
+      crmLivePollTimeoutMs({ REGENIC_CRM_REQUEST_TIMEOUT_MS: "120000" }),
+      0,
     );
     assert.equal(
-      crmLivePollTimeoutMs({
-        REGENIC_CRM_REQUEST_TIMEOUT_MS: "120000",
-        REGENIC_CONNECTOR_POLL_TIMEOUT_MS: "200000",
-      }),
-      200_000,
+      crmLivePollTimeoutMs({ REGENIC_CONNECTOR_POLL_TIMEOUT_MS: "180000" }),
+      180_000,
     );
     assert.equal(
       crmLivePollTimeoutMs({ REGENIC_CONNECTOR_POLL_TIMEOUT_MS: "0" }),

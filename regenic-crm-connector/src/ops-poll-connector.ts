@@ -10,7 +10,12 @@ import {
 import { uniqueIds, type OpenWindowLedger, openWindowStoreKey } from "./open-window";
 import { CRM_SOURCE, crmScopeOf, opsTaskThreadId } from "./locators";
 import { opsTaskRecord } from "./records";
-import { caughtUpHistoryPoll, collectPendingReleases, finalizeOpenWindowPoll } from "./poll-reconcile";
+import {
+  caughtUpHistoryPoll,
+  collectPendingReleases,
+  finalizeOpenWindowPoll,
+  unchangedPoll,
+} from "./poll-reconcile";
 import { beginCursorPoll } from "./cursor-watermark";
 import {
   parseSeenCursorState,
@@ -72,9 +77,18 @@ export class CrmOpsPollConnector {
       listed = await this.client.listPendingOpsTasks({
         page: listPage,
         size: CRM_LIST_PAGE_SIZE,
+        signal: options?.signal,
       });
       listOk = true;
     } catch (error) {
+      if (options?.signal?.aborted) {
+        return unchangedPoll({
+          cursor,
+          connectorId: this.options.connector_id,
+          orgId: this.options.org_id,
+          receivedAt: this.now(),
+        });
+      }
       if (error instanceof CrmApiError && error.status === 401) {
         throw error;
       }
@@ -92,7 +106,7 @@ export class CrmOpsPollConnector {
       pageSize: CRM_LIST_PAGE_SIZE,
       occupies: occupiesOpsWindow,
       skipOccupying: new Set(preDrop),
-      confirmMaybeGone: (ids) => this.confirmGone(ids),
+      confirmMaybeGone: (ids) => this.confirmGone(ids, options?.signal),
       toLiveItems: (live) =>
         live.map((task) => {
           const revision = revisionOf(task);
@@ -116,15 +130,21 @@ export class CrmOpsPollConnector {
     });
   }
 
-  private async confirmGone(ids: string[]): Promise<string[]> {
+  private async confirmGone(ids: string[], signal?: AbortSignal): Promise<string[]> {
     const fold: string[] = [];
     for (const id of ids) {
+      if (signal?.aborted) {
+        return fold;
+      }
       try {
-        const task = await this.client.getOpsTask(id);
+        const task = await this.client.getOpsTask(id, signal);
         if (!isEmailSubmitPending(task) || !occupiesOpsWindow(task)) {
           fold.push(id);
         }
       } catch (error) {
+        if (signal?.aborted) {
+          return fold;
+        }
         if (error instanceof CrmApiError && (error.status === 404 || error.status === 409)) {
           fold.push(id);
           continue;

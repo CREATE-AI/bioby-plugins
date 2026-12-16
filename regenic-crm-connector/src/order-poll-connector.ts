@@ -9,7 +9,12 @@ import {
 import { uniqueIds, type OpenWindowLedger, openWindowStoreKey } from "./open-window";
 import { CRM_SOURCE, crmScopeOf, orderThreadId } from "./locators";
 import { orderRecord } from "./records";
-import { caughtUpHistoryPoll, collectPendingReleases, finalizeOpenWindowPoll } from "./poll-reconcile";
+import {
+  caughtUpHistoryPoll,
+  collectPendingReleases,
+  finalizeOpenWindowPoll,
+  unchangedPoll,
+} from "./poll-reconcile";
 import { beginCursorPoll } from "./cursor-watermark";
 import {
   parseSeenCursorState,
@@ -71,9 +76,18 @@ export class CrmOrderPollConnector {
       listed = await this.client.listPendingHumanOrders({
         page: listPage,
         size: CRM_LIST_PAGE_SIZE,
+        signal: options?.signal,
       });
       listOk = true;
     } catch (error) {
+      if (options?.signal?.aborted) {
+        return unchangedPoll({
+          cursor,
+          connectorId: this.options.connector_id,
+          orgId: this.options.org_id,
+          receivedAt: this.now(),
+        });
+      }
       if (error instanceof CrmApiError && error.status === 401) {
         throw error;
       }
@@ -91,7 +105,7 @@ export class CrmOrderPollConnector {
       pageSize: CRM_LIST_PAGE_SIZE,
       occupies: () => true,
       skipOccupying: new Set(preDrop),
-      confirmMaybeGone: (ids) => this.confirmGone(ids),
+      confirmMaybeGone: (ids) => this.confirmGone(ids, options?.signal),
       toLiveItems: (live) =>
         live.map((order) => {
           const revision = revisionOf(order);
@@ -115,15 +129,21 @@ export class CrmOrderPollConnector {
     });
   }
 
-  private async confirmGone(ids: string[]): Promise<string[]> {
+  private async confirmGone(ids: string[], signal?: AbortSignal): Promise<string[]> {
     const gone: string[] = [];
     for (const id of ids) {
+      if (signal?.aborted) {
+        return gone;
+      }
       try {
-        const order = await this.client.getOrder(id);
+        const order = await this.client.getOrder(id, signal);
         if (!isPendingHumanOrder(order)) {
           gone.push(id);
         }
       } catch (error) {
+        if (signal?.aborted) {
+          return gone;
+        }
         if (error instanceof CrmApiError && (error.status === 404 || error.status === 409)) {
           gone.push(id);
           continue;

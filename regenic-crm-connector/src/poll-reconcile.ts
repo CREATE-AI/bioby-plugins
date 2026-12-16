@@ -23,6 +23,23 @@ import { foldGoneIds } from "./list-fold";
  * without listing or draining leaves live releases on the watermark the
  * tail resumes.
  */
+/** Keep the previous watermark. Used when the tail has already dropped this poll. */
+export function unchangedPoll(input: {
+  cursor: ConnectorCursor | null;
+  connectorId: string;
+  orgId: string;
+  receivedAt: string;
+}): PollResult {
+  return toPollResult({
+    connectorId: input.connectorId,
+    orgId: input.orgId,
+    receivedAt: input.receivedAt,
+    cursor: input.cursor?.value,
+    nextCursor: input.cursor?.value ?? "",
+    records: [],
+  });
+}
+
 export function caughtUpHistoryPoll(input: {
   older?: boolean;
   cursor: ConnectorCursor | null;
@@ -105,14 +122,7 @@ export async function finalizeOpenWindowPoll<T extends { id: string }>(input: {
     }
     // The live tail already dropped this attempt. Resolving avoids an
     // unhandled rejection, and skipping the write leaves the acked body.
-    return input.toPollResult({
-      connectorId: input.connectorId,
-      orgId: input.orgId,
-      receivedAt: input.receivedAt,
-      cursor: input.cursor?.value,
-      nextCursor: input.cursor?.value ?? "",
-      records: [],
-    });
+    return unchangedPoll(input);
   };
   const finish = async (nextSeen: Record<string, string>, records: IngestRecord[], page: number) => {
     const stopped = abandoned();

@@ -83,6 +83,7 @@ export type CrmFetch = (
     method?: string;
     headers: Record<string, string>;
     body?: string;
+    signal?: AbortSignal;
   },
 ) => Promise<CrmFetchResponse>;
 
@@ -271,6 +272,7 @@ export class CrmClient {
   async listPendingOpsTasks(options?: {
     page?: number;
     size?: number;
+    signal?: AbortSignal;
   }): Promise<CrmOpsTask[]> {
     const params = new URLSearchParams();
     if (options?.page !== undefined) {
@@ -284,15 +286,19 @@ export class CrmClient {
       await this.request(
         "GET",
         `/internal/regenic/pending-ops-tasks${query ? `?${query}` : ""}`,
+        undefined,
+        options?.signal,
       ),
     );
     return parseList(payload, parseOpsTask).filter(isEmailSubmitPending);
   }
 
-  async getOpsTask(taskId: string): Promise<CrmOpsTask> {
+  async getOpsTask(taskId: string, signal?: AbortSignal): Promise<CrmOpsTask> {
     const payload = await this.request(
       "GET",
       `/internal/regenic/ops-tasks/${encodeURIComponent(taskId)}`,
+      undefined,
+      signal,
     );
     const task = parseOpsTask(unwrapPayload(payload));
     if (!task) {
@@ -336,6 +342,7 @@ export class CrmClient {
   async listPendingHumanOrders(options?: {
     page?: number;
     size?: number;
+    signal?: AbortSignal;
   }): Promise<CrmOrder[]> {
     const params = new URLSearchParams();
     if (options?.page !== undefined) {
@@ -348,14 +355,18 @@ export class CrmClient {
     const payload = await this.request(
       "GET",
       `/internal/regenic/pending-human-orders${query ? `?${query}` : ""}`,
+      undefined,
+      options?.signal,
     );
     return parseList(unwrapPayload(payload), parseOrder).filter(isPendingHumanOrder);
   }
 
-  async getOrder(projectFieldId: string): Promise<CrmOrder> {
+  async getOrder(projectFieldId: string, signal?: AbortSignal): Promise<CrmOrder> {
     const payload = await this.request(
       "GET",
       `/internal/regenic/orders/${encodeURIComponent(projectFieldId)}`,
+      undefined,
+      signal,
     );
     const order = parseOrder(unwrapPayload(payload));
     if (!order) {
@@ -387,6 +398,7 @@ export class CrmClient {
     method: "GET" | "POST",
     path: string,
     body?: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<unknown> {
     const headers: Record<string, string> = { accept: "application/json" };
     if (this.sharedSecret) {
@@ -405,6 +417,7 @@ export class CrmClient {
         method,
         headers,
         body: body ? JSON.stringify(body) : undefined,
+        ...(signal ? { signal } : {}),
       });
     } catch (error) {
       throw new CrmApiError(
@@ -990,12 +1003,23 @@ function parseMail(value: unknown): CrmOpsTask["mail"] {
 
 async function defaultFetch(
   url: string,
-  init: { method?: string; headers: Record<string, string>; body?: string },
+  init: {
+    method?: string;
+    headers: Record<string, string>;
+    body?: string;
+    signal?: AbortSignal;
+  },
   timeoutMs: number = CRM_REQUEST_TIMEOUT_MS,
 ): Promise<CrmFetchResponse> {
+  const timeout = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined;
+  const signal = init.signal && timeout
+    ? AbortSignal.any([init.signal, timeout])
+    : init.signal ?? timeout;
   const response = await fetch(url, {
-    ...init,
-    ...(timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+    method: init.method,
+    headers: init.headers,
+    body: init.body,
+    ...(signal ? { signal } : {}),
   });
   return {
     ok: response.ok,

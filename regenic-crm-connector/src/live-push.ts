@@ -1,22 +1,22 @@
 import type { ConnectorHost, ConnectorInstallation } from "@regenic/domain";
-import { crmRequestTimeoutMs } from "./crm-client";
 
-/** Tail must outlive the CRM HTTP call. The kernel clamps its own poll env to 120s. */
+/**
+ * Deadline for one whole poll, not one HTTP call.
+ * A poll lists a page and then looks up every seen id that was not on it.
+ * The default waits until those calls finish. Each call still has the CRM
+ * HTTP deadline. A positive `REGENIC_CONNECTOR_POLL_TIMEOUT_MS` is passed
+ * through; the kernel's 120s clamp does not apply here.
+ */
 export function crmLivePollTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
   const pollRaw = env.REGENIC_CONNECTOR_POLL_TIMEOUT_MS?.trim();
-  if (pollRaw === "0") {
+  if (!pollRaw || pollRaw === "0") {
     return 0;
   }
-  const crmMs = crmRequestTimeoutMs(env);
-  if (crmMs <= 0) {
-    return 0;
-  }
-  const minimum = crmMs + 60_000;
-  const requested = pollRaw ? Number(pollRaw) : minimum;
+  const requested = Number(pollRaw);
   if (!Number.isFinite(requested) || requested <= 0) {
-    return minimum;
+    return 0;
   }
-  return Math.max(minimum, requested);
+  return Math.max(1_000, requested);
 }
 
 /**

@@ -25,7 +25,7 @@
 
 新消息由连接器在 `startInstallation` 里启动的 live tail 推给内核（`host.livePush` → `host.push`），内核不再排最新消息轮询。没有变化的一页会歇 15 秒。尾巴间隔是 `REGENIC_CONNECTOR_PULL_MS`（默认 2 秒，有新记录时才紧接着下一轮）。
 
-生产待人工列表可能一次 30s+/数 MB。尾巴把 poll 截止设成 CRM HTTP 截止再加 60 秒（默认 180 秒），这样列表还在返回时不会被掐掉。内核会把 `REGENIC_CONNECTOR_POLL_TIMEOUT_MS` 卡在 120 秒，这条尾巴不走那个上限。把该变量设得比这个下限更大才会再加长；设成 `0` 则一直等到 CRM 返回。CRM HTTP 截止仍须短于内核自己的 poll/sync 超时。
+生产待人工列表可能一次 30s+/数 MB。一轮 poll 还会按条补查不在本页的待审。尾巴默认一直等到这一轮结束，单次 HTTP 仍受 `REGENIC_CRM_REQUEST_TIMEOUT_MS` 限制。内核会把 `REGENIC_CONNECTOR_POLL_TIMEOUT_MS` 卡在 120 秒；这条尾巴不走那个上限，未设置或 `0` 表示不另加截止，设成正数则作为整轮 poll 的截止。CRM HTTP 截止仍须短于内核自己的 poll/sync 超时。
 
 公开引擎页有安装卡片，但开源仓不会自动发现本包。本机先指到这个目录，再在连接器表单里填 CRM 地址：
 
