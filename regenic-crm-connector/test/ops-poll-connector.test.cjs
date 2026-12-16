@@ -7,6 +7,7 @@ const {
   OpenWindowLedger,
   formatSeenCursor,
   openWindowStoreKey,
+  peekDurableOpenWindowReleases,
   rememberOpenWindowRelease,
 } = require("../dist");
 const { createFetch, jsonResponse, sampleOpsTask, surfaceOf } = require("./helpers.cjs");
@@ -31,6 +32,26 @@ function createConnector(routes, extras = {}) {
 }
 
 describe("CrmOpsPollConnector", () => {
+  it("does not drain live releases or re-list when core backfills history", async () => {
+    const ledger = new OpenWindowLedger();
+    ledger.release("task-done");
+    const storeKey = openWindowStoreKey("crm-ops", "all", "ops");
+    rememberOpenWindowRelease(storeKey, "task-durable");
+    const watermark = formatSeenCursor("all", { "task-1": "rev-1" }, [], 0, "crm-ops:ops:all:live");
+    const { connector, fetch } = createConnector({}, { openWindowLedger: ledger });
+    const result = await connector.poll(
+      { value: "" },
+      { older: true, push_watermark: watermark },
+    );
+    assert.equal(result.batch.records.length, 0);
+    assert.equal(result.next_cursor, watermark);
+    assert.equal(result.poll_hint.history_pending, false);
+    assert.equal(result.poll_hint.live_seeded, true);
+    assert.equal(ledger.peek().has("task-done"), true);
+    assert.equal(peekDurableOpenWindowReleases(storeKey).has("task-durable"), true);
+    assert.equal(fetch.calls.length, 0);
+  });
+
   it("creates a task record with enough body for DSH and does not complete", async () => {
     const { connector, fetch } = createConnector({
       "GET /internal/regenic/pending-ops-tasks": jsonResponse(200, {

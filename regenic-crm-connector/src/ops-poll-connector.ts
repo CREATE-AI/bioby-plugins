@@ -10,7 +10,7 @@ import {
 import { uniqueIds, type OpenWindowLedger, openWindowStoreKey } from "./open-window";
 import { CRM_SOURCE, crmScopeOf, opsTaskThreadId } from "./locators";
 import { opsTaskRecord } from "./records";
-import { collectPendingReleases, finalizeOpenWindowPoll } from "./poll-reconcile";
+import { caughtUpHistoryPoll, collectPendingReleases, finalizeOpenWindowPoll } from "./poll-reconcile";
 import { beginCursorPoll } from "./cursor-watermark";
 import {
   parseSeenCursorState,
@@ -41,8 +41,19 @@ export class CrmOpsPollConnector {
 
   async poll(
     cursor: ConnectorCursor | null,
-    options?: { older?: boolean; signal?: AbortSignal },
+    options?: { older?: boolean; signal?: AbortSignal; push_watermark?: string },
   ): Promise<PollResult> {
+    const caughtUp = caughtUpHistoryPoll({
+      older: options?.older,
+      cursor,
+      pushWatermark: options?.push_watermark,
+      connectorId: this.options.connector_id,
+      orgId: this.options.org_id,
+      receivedAt: this.now(),
+    });
+    if (caughtUp) {
+      return caughtUp;
+    }
     const scope = crmScopeOf(this.client.hasToken);
     const storeKey = openWindowStoreKey(this.options.connector_id, scope, "ops");
     const cursorOwner = `${storeKey}:${options?.older ? "history" : "live"}`;

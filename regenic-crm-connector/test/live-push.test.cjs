@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
 const { MemoryConnectorRegistry } = require("@regenic/domain");
 const { createHost, definePlugin } = require("@regenic/plugin-host");
-const { crmOpsReviewDriver, crmOrderReviewDriver } = require("../dist");
+const { crmLivePollTimeoutMs, crmOpsReviewDriver, crmOrderReviewDriver } = require("../dist");
 
 const ops = {
   id: "ops-1",
@@ -76,6 +76,25 @@ async function openHost() {
 }
 
 describe("CRM live push", () => {
+  it("keeps the tail timeout past the CRM HTTP deadline", () => {
+    assert.equal(crmLivePollTimeoutMs({}), 180_000);
+    assert.equal(
+      crmLivePollTimeoutMs({ REGENIC_CRM_REQUEST_TIMEOUT_MS: "90000" }),
+      150_000,
+    );
+    assert.equal(
+      crmLivePollTimeoutMs({
+        REGENIC_CRM_REQUEST_TIMEOUT_MS: "120000",
+        REGENIC_CONNECTOR_POLL_TIMEOUT_MS: "200000",
+      }),
+      200_000,
+    );
+    assert.equal(
+      crmLivePollTimeoutMs({ REGENIC_CONNECTOR_POLL_TIMEOUT_MS: "0" }),
+      0,
+    );
+  });
+
   it("starts an ops tail on the mounted stream and stops it", async () => {
     const previous = process.env.REGENIC_CRM_TOKEN;
     delete process.env.REGENIC_CRM_TOKEN;
@@ -86,6 +105,7 @@ describe("CRM live push", () => {
       const tail = opened.started[0];
       assert.equal(tail.installationId, "ops-1");
       assert.equal(tail.generation, ops.updated_at);
+      assert.equal(tail.pollTimeoutMs, crmLivePollTimeoutMs());
       assert.equal(tail.pressure(), "elevated");
       assert.equal(await tail.resumeCursor("crm:pending-ops:all"), "acked:crm:pending-ops:all");
       const streams = tail.listStreams();

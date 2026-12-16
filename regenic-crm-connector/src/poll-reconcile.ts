@@ -1,4 +1,4 @@
-import type { ConnectorCursor, IngestRecord } from "@regenic/domain";
+import type { ConnectorCursor, IngestRecord, PollResult } from "@regenic/domain";
 import {
   omitSeenIds,
   peekDurableOpenWindowReleases,
@@ -9,12 +9,41 @@ import {
 import {
   formatSeenCursor,
   parseSeenCursorState,
+  toPollResult,
   type LiveReconcileItem,
   reconcileRecords,
 } from "./reconcile";
 import type { CrmScope } from "./locators";
 import type { HideThread } from "./list-fold";
 import { foldGoneIds } from "./list-fold";
+
+/**
+ * Core still runs one history poll after the first push when the install
+ * backfills. This queue has no older pages. Returning the push watermark
+ * without listing or draining leaves live releases on the watermark the
+ * tail resumes.
+ */
+export function caughtUpHistoryPoll(input: {
+  older?: boolean;
+  cursor: ConnectorCursor | null;
+  pushWatermark?: string;
+  connectorId: string;
+  orgId: string;
+  receivedAt: string;
+}): PollResult | undefined {
+  if (input.older !== true) {
+    return undefined;
+  }
+  const watermark = input.pushWatermark?.trim() || input.cursor?.value?.trim() || "";
+  return toPollResult({
+    connectorId: input.connectorId,
+    orgId: input.orgId,
+    receivedAt: input.receivedAt,
+    cursor: input.cursor?.value,
+    nextCursor: watermark,
+    records: [],
+  });
+}
 
 export async function collectPendingReleases(input: {
   cursor: ConnectorCursor | null;

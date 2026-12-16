@@ -15,6 +15,7 @@ export * from "./scenes";
 export * from "./sync-source";
 export * from "./ops-poll-connector";
 export * from "./order-poll-connector";
+export * from "./live-push";
 export * from "./ops-driver";
 export * from "./order-driver";
 export * from "./plugin";
