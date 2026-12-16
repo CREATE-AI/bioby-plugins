@@ -34,6 +34,7 @@ import {
 } from "./locators";
 import { crmLocaleTables } from "./locales";
 import { answerOpsPrompt, listOpsPrompts } from "./prompts";
+import { startCrmLivePush, stopCrmLivePush } from "./live-push";
 import { crmOpsReviewPlugin } from "./plugin";
 import { opsConversationLabel } from "./records";
 import { createCrmOpsSyncSource } from "./sync-source";
@@ -85,6 +86,25 @@ export const crmOpsReviewDriver: CrmOpsReviewDriver = {
       list_title: "conversation",
       prompts: true,
     };
+  },
+
+  async startInstallation(installation, host) {
+    if (installation.status !== "enabled" || !host.push || !host.livePush) {
+      return;
+    }
+    await mountOpsStream(host, installation, process.env);
+    startCrmLivePush(installation, host);
+  },
+
+  async stopInstallation(installation, host) {
+    stopCrmLivePush(installation, host);
+  },
+
+  async mountCatalogStreams(installation, host, env) {
+    if (installation.status !== "enabled") {
+      return;
+    }
+    await mountOpsStream(host, installation, env);
   },
 
   async resolveStreams(installation, host, env) {

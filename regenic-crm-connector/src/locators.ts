@@ -40,6 +40,11 @@ export function orderStreamKey(scope: CrmScope): string {
   return `crm:pending-review:${scope}`;
 }
 
+/** Quiet pages wait this long before the live tail lists CRM again. */
+export const CRM_STREAM_PACE = {
+  idle_ms: 15_000,
+} as const;
+
 /** Inbox conversation id after kernel `threadIdOf(source, target)`. */
 export function opsTaskThreadId(taskId: string): string {
   return `${CRM_SOURCE}:${opsTaskTarget(taskId)}`;

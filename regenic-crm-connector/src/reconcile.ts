@@ -169,7 +169,12 @@ export function toPollResult(input: {
     next_cursor: input.nextCursor,
     records: input.records,
   };
-  return { batch, next_cursor: input.nextCursor };
+  return {
+    batch,
+    next_cursor: input.nextCursor,
+    // The pending queue is the live set. There is no older history to backfill.
+    poll_hint: { live_seeded: true, history_pending: false },
+  };
 }
 
 export function revisionOf(value: unknown): string {

@@ -1,12 +1,30 @@
-import { foldThreadByPolicy, unfold, writeHiddenPref, type ListSurfaceStore } from "@regenic/domain";
+import type {
+  ConversationPolicyFoldResult,
+  ConversationPref,
+} from "@regenic/domain";
 import type { Host } from "@regenic/plugin-host";
 
 export type HideThread = (threadId: string) => Promise<void>;
 
-type ConversationPrefStore = Pick<
-  ListSurfaceStore,
-  "getConversationPref" | "putConversationPref"
->;
+type ConversationPrefStore = {
+  getConversationPref(
+    orgId: string,
+    threadId: string,
+  ): Promise<ConversationPref | null>;
+  setConversationPolicyHidden(input: {
+    org_id: string;
+    thread_id: string;
+    expected_visibility_version: number;
+    updated_at: string;
+  }): Promise<ConversationPolicyFoldResult>;
+  setConversationPolicyVisibility(input: {
+    org_id: string;
+    thread_id: string;
+    hidden: boolean;
+    expected_visibility_version: number;
+    updated_at: string;
+  }): Promise<ConversationPolicyFoldResult>;
+};
 
 export class CrmListFoldError extends Error {
   constructor(message: string) {
@@ -32,7 +50,7 @@ export function hideThreadFromHost(
         `cannot fold ${threadId}: host has no conversation pref store`,
       );
     }
-    await foldThreadByPolicy(store, orgId, threadId, now());
+    await applyPolicyVisibility(store, orgId, threadId, true, now());
   };
 }
 
@@ -48,7 +66,7 @@ export function unhideThreadFromHost(
         `cannot unhide ${threadId}: host has no conversation pref store`,
       );
     }
-    await writeHiddenPref(store, orgId, threadId, unfold(), now());
+    await applyPolicyVisibility(store, orgId, threadId, false, now());
   };
 }
 
@@ -111,11 +129,47 @@ export async function unhideReleasedIds(
 function conversationPrefStore(host: Host): ConversationPrefStore | undefined {
   try {
     const authority = host.get("authority") as Partial<ConversationPrefStore>;
-    if (!authority.getConversationPref || !authority.putConversationPref) {
+    if (
+      !authority.getConversationPref ||
+      !authority.setConversationPolicyHidden ||
+      !authority.setConversationPolicyVisibility
+    ) {
       return undefined;
     }
     return authority as ConversationPrefStore;
   } catch {
     return undefined;
+  }
+}
+
+async function applyPolicyVisibility(
+  store: ConversationPrefStore,
+  orgId: string,
+  threadId: string,
+  hidden: boolean,
+  now: string,
+): Promise<void> {
+  const write = async (expected: number) => {
+    const input = {
+      org_id: orgId,
+      thread_id: threadId,
+      hidden,
+      expected_visibility_version: expected,
+      updated_at: now,
+    };
+    return hidden
+      ? store.setConversationPolicyHidden(input)
+      : store.setConversationPolicyVisibility(input);
+  };
+  const current = await store.getConversationPref(orgId, threadId);
+  const first = await write(current?.visibility_version ?? 0);
+  if (first.outcome !== "conflict") {
+    return;
+  }
+  const second = await write(first.current_version);
+  if (second.outcome === "conflict") {
+    throw new CrmListFoldError(
+      `cannot ${hidden ? "fold" : "unhide"} ${threadId}: visibility version conflict`,
+    );
   }
 }

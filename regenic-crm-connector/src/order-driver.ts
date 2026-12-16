@@ -33,6 +33,7 @@ import {
   writeBackLabels,
 } from "./locators";
 import { crmLocaleTables } from "./locales";
+import { startCrmLivePush, stopCrmLivePush } from "./live-push";
 import { crmOrderReviewPlugin } from "./plugin";
 import { answerOrderPrompt, listOrderPrompts } from "./prompts";
 import { orderConversationLabel } from "./records";
@@ -85,6 +86,25 @@ export const crmOrderReviewDriver: CrmOrderReviewDriver = {
       list_title: "conversation",
       prompts: true,
     };
+  },
+
+  async startInstallation(installation, host) {
+    if (installation.status !== "enabled" || !host.push || !host.livePush) {
+      return;
+    }
+    await mountOrderStream(host, installation, process.env);
+    startCrmLivePush(installation, host);
+  },
+
+  async stopInstallation(installation, host) {
+    stopCrmLivePush(installation, host);
+  },
+
+  async mountCatalogStreams(installation, host, env) {
+    if (installation.status !== "enabled") {
+      return;
+    }
+    await mountOrderStream(host, installation, env);
   },
 
   async resolveStreams(installation, host, env) {

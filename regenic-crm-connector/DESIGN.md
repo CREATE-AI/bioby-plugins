@@ -162,6 +162,8 @@ metadata 可另存结构化 JSON，P0 验收不依赖桌面能画 JSON。
 
 ## 10. 拉取、范围、对账
 
+新消息由连接器自己推给内核，不再等内核来拉最新一页。安装激活时 `startInstallation` 先挂上本队列的单流，再调用 `host.livePush.start`：尾巴用上次 ack 的水位 `poll` 最新一页，有记录就 `host.push`。内核按 `(source, external_id)` 去重，只有落盘成功才回写水位。`stopInstallation` 停掉这条尾巴。重启后 `mountCatalogStreams` 把已保存的目录流挂回内存，尾巴不用等人打开会话。目录刷新和历史回补仍走原来的 poll。没有新增或修订时，流上 `pace.idle_ms` 为 15 秒，避免对沉重的待审列表空转。两条队列各用自己的 installation，互不调用。
+
 ### 10.1 过滤
 
 状态：运营任务 `PENDING_REVIEW`，P0 限 `EMAIL_SUBMIT_AUTOMATION`（及邮件提报待审 kind）。

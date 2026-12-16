@@ -23,7 +23,9 @@
 
 写回审核人 / 操作者一律由 CRM 记为 `regenic`，与是否带 token 无关。
 
-生产待人工列表可能一次 30s+/数 MB。内核还要加长 poll/sync，否则仍会在 HTTP 成功前被掐掉：
+新消息由连接器在 `startInstallation` 里启动的 live tail 推给内核（`host.livePush` → `host.push`），内核不再排最新消息轮询。没有变化的一页会歇 15 秒。尾巴间隔是 `REGENIC_CONNECTOR_PULL_MS`（默认 2 秒，有新记录时才紧接着下一轮）。
+
+生产待人工列表可能一次 30s+/数 MB。尾巴和历史回补仍受 poll 超时限制，须小于 CRM HTTP 截止，否则会在 HTTP 成功前被掐掉：
 
 ```bash
 export REGENIC_CONNECTOR_POLL_TIMEOUT_MS=120000
@@ -43,7 +45,7 @@ export REGENIC_CRM_CONNECTOR="$HOME/Documents/git/bioby-plugins/regenic-crm-conn
 
 ## 内部挂载
 
-驱动由公开 API 在能解析到本包时自动 `register`。`host.plugin` 仍由驱动在 sync 时挂上。若要手写：
+驱动由公开 API 在能解析到本包时自动 `register`。激活安装时 `startInstallation` 挂上本队列的流并开始推送；重启时 `mountCatalogStreams` 把已保存的流挂回。打开线程仍会再挂一次。若要手写：
 
 ```ts
 import {
