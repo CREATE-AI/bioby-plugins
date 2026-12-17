@@ -141,20 +141,25 @@ function load(owner: string, ref: string): string | undefined {
     noteLoaded(owner, ref);
     return cached;
   }
+  const file = path.join(cursorDirectory(), directoryName(owner), `${ref}.json`);
+  let body: string;
   try {
-    const file = path.join(cursorDirectory(), directoryName(owner), `${ref}.json`);
-    const body = readFileSync(file, "utf8");
-    if (!body.trim()) {
-      return undefined;
-    }
-    const now = new Date();
-    utimesSync(file, now, now);
-    memory.set(key, body);
-    noteLoaded(owner, ref);
-    return body;
+    body = readFileSync(file, "utf8");
   } catch {
     return undefined;
   }
+  if (!body.trim()) {
+    return undefined;
+  }
+  try {
+    const now = new Date();
+    utimesSync(file, now, now);
+  } catch {
+    // The body was read. A failed timestamp must not look like a missing cursor.
+  }
+  memory.set(key, body);
+  noteLoaded(owner, ref);
+  return body;
 }
 
 function noteLoaded(owner: string, ref: string): void {

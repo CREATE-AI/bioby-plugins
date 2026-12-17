@@ -511,22 +511,17 @@ export async function resolveCrmSharedSecret(input: {
   secrets?: Pick<ConnectorSecrets, "read">;
 }): Promise<string | undefined> {
   const env = input.env ?? process.env;
-  let fromForm: string | undefined;
-  try {
-    fromForm = input.secrets
-      ? await input.secrets.read(
-          input.connectorType,
-          input.installationId,
-          CRM_SHARED_SECRET_FIELD,
-        )
-      : await readInstallSecret(
-          input.connectorType,
-          input.installationId,
-          CRM_SHARED_SECRET_FIELD,
-        );
-  } catch {
-    fromForm = undefined;
-  }
+  const fromForm = input.secrets
+    ? await input.secrets.read(
+        input.connectorType,
+        input.installationId,
+        CRM_SHARED_SECRET_FIELD,
+      )
+    : await readInstallSecret(
+        input.connectorType,
+        input.installationId,
+        CRM_SHARED_SECRET_FIELD,
+      );
   const pasted = fromForm?.trim();
   if (pasted) {
     return pasted;

@@ -75,6 +75,19 @@ describe("CrmClient", () => {
       secrets: { async read() { return undefined; } },
     });
     assert.equal(fallback, "env-secret");
+    await assert.rejects(
+      () => resolveCrmSharedSecret({
+        connectorType: "crm-ops-review",
+        installationId: "ops-1",
+        env,
+        secrets: {
+          async read() {
+            throw new Error("keychain down");
+          },
+        },
+      }),
+      /keychain down/,
+    );
     const fetch = createFetch({
       "GET /api/internal/regenic/pending-ops-tasks": jsonResponse(200, { items: [] }),
     });
