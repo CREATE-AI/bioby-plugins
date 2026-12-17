@@ -2,6 +2,7 @@ import "@regenic/domain";
 import { definePlugin } from "@regenic/plugin-host";
 import {
   crmClientFromConfig,
+  crmSharedSecretFrom,
   crmTokenFrom,
   type CrmFetch,
 } from "./crm-client";
@@ -22,8 +23,8 @@ export interface CrmOpsReviewPluginConfig {
   org_id: string;
   base_url?: string;
   credentials_ref?: string;
-  /** Resolved form token. Empty string means the form won and there is no env fallback. */
-  token?: string;
+  /** Resolved form caller key. Empty string means the form won and there is no env fallback. */
+  shared_secret?: string;
   env?: NodeJS.ProcessEnv;
   fetch?: CrmFetch;
   now?: () => string;
@@ -36,7 +37,7 @@ export interface CrmOrderReviewPluginConfig {
   org_id: string;
   base_url?: string;
   credentials_ref?: string;
-  token?: string;
+  shared_secret?: string;
   env?: NodeJS.ProcessEnv;
   fetch?: CrmFetch;
   now?: () => string;
@@ -49,15 +50,18 @@ export const crmOpsReviewPlugin = definePlugin<CrmOpsReviewPluginConfig>({
   inject: ["connectors"],
   apply(ctx, config) {
     const env = config.env ?? process.env;
-    const token = config.token !== undefined
-      ? config.token
-      : crmTokenFrom(env, config.credentials_ref);
+    const token = crmTokenFrom(env, config.credentials_ref);
+    const sharedSecret = config.shared_secret !== undefined
+      ? config.shared_secret
+      : crmSharedSecretFrom(env);
     const connector = new CrmOpsPollConnector(
       crmClientFromConfig({
         config: config.base_url ? { base_url: config.base_url } : {},
         env,
         fetch: config.fetch,
+        credentials_ref: config.credentials_ref,
         token: token ?? "",
+        sharedSecret: sharedSecret ?? "",
       }),
       {
         connector_id: config.installation_id,
@@ -84,15 +88,18 @@ export const crmOrderReviewPlugin = definePlugin<CrmOrderReviewPluginConfig>({
   inject: ["connectors"],
   apply(ctx, config) {
     const env = config.env ?? process.env;
-    const token = config.token !== undefined
-      ? config.token
-      : crmTokenFrom(env, config.credentials_ref);
+    const token = crmTokenFrom(env, config.credentials_ref);
+    const sharedSecret = config.shared_secret !== undefined
+      ? config.shared_secret
+      : crmSharedSecretFrom(env);
     const connector = new CrmOrderPollConnector(
       crmClientFromConfig({
         config: config.base_url ? { base_url: config.base_url } : {},
         env,
         fetch: config.fetch,
+        credentials_ref: config.credentials_ref,
         token: token ?? "",
+        sharedSecret: sharedSecret ?? "",
       }),
       {
         connector_id: config.installation_id,

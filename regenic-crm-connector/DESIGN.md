@@ -172,7 +172,7 @@ CRM 两层鉴权互不替代：
 
 | 层 | CRM | 连接器 |
 |---|---|---|
-| 调用方密钥 | 生产 `internal.auth.regenic.enabled=true`，校验 `X-Internal-Service: regenic` + `X-Regenic-Key` = `INTERNAL_AUTH_REGENIC_SHARED_SECRET` | `REGENIC_CRM_SHARED_SECRET`。未开调用方鉴权的本地 CRM 可不设 |
+| 调用方密钥 | 生产 `internal.auth.regenic.enabled=true`，校验 `X-Internal-Service: regenic` + `X-Regenic-Key` = `INTERNAL_AUTH_REGENIC_SHARED_SECRET` | 表单 `shared_secret`，留空则 `REGENIC_CRM_SHARED_SECRET`。未开调用方鉴权的本地 CRM 可不设 |
 | JWT 范围 | `Authorization: Bearer`：无 token=全量；非法 token=`401`，不得降级 | `REGENIC_CRM_TOKEN`，必须是用户 JWT，**不是**共享密钥 |
 
 | 连接器 | CRM |
@@ -183,7 +183,7 @@ CRM 两层鉴权互不替代：
 
 未分配提报运营的任务：只出现在无 token。同时开跑几条在 Recipe「同时处理」。
 
-连接器表单：`base_url` 必填（含 `/api`）；`token` 选填，是提报运营 JWT，保存后进钥匙串，不留在安装配置里。环境变量：生产设 `REGENIC_CRM_SHARED_SECRET`（调用方密钥）。表单没填 token 时仍可读 `REGENIC_CRM_TOKEN`。不要用启动环境变量指定 CRM 地址。旧安装仅有 `REGENIC_CRM_BASE_URL` 时 sync 仍回退 env；重新保存必须走表单。
+连接器表单：`base_url` 必填（含 `/api`）；`shared_secret` 选填，是调用方密钥，保存后进钥匙串，不留在安装配置里。表单没填时仍可读 `REGENIC_CRM_SHARED_SECRET`。`REGENIC_CRM_TOKEN` 仍是环境变量里的提报运营 JWT。不要用启动环境变量指定 CRM 地址。旧安装仅有 `REGENIC_CRM_BASE_URL` 时 sync 仍回退 env；重新保存必须走表单。
 
 ### 10.2 对账
 

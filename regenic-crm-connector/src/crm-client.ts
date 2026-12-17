@@ -21,7 +21,7 @@ export const CRM_INTERNAL_SERVICE_HEADER = "X-Internal-Service";
 export const CRM_INTERNAL_KEY_HEADER = "X-Regenic-Key";
 export const CRM_REVIEWER = "regenic";
 
-export const CRM_TOKEN_FIELD = "token";
+export const CRM_SHARED_SECRET_FIELD = "shared_secret";
 
 export function crmCatalogFields(extra: DriverCatalogField[] = []): DriverCatalogField[] {
   return [
@@ -33,41 +33,33 @@ export function crmCatalogFields(extra: DriverCatalogField[] = []): DriverCatalo
       placeholder: "field.baseUrl.placeholder",
     },
     {
-      key: CRM_TOKEN_FIELD,
+      key: CRM_SHARED_SECRET_FIELD,
       type: "string",
       widget: "password",
       secret: true,
-      label: "field.token",
+      label: "field.sharedSecret",
       required: false,
-      placeholder: "field.token.placeholder",
-      description: "field.token.hint",
+      placeholder: "field.sharedSecret.placeholder",
+      description: "field.sharedSecret.hint",
     },
     ...extra,
   ];
 }
 
 export function crmCatalogPrerequisites() {
-  return [
-    {
-      kind: "env" as const,
-      key: CRM_SHARED_SECRET_ENV,
-      label: "prereq.secret",
-      required: false,
-      hint: "prereq.secret.hint",
-    },
-  ];
+  return [];
 }
 
-/** Config returned to the kernel. A pasted token stays here so the kernel can move it into the keychain. */
+/** Config returned to the kernel. A pasted caller key stays here so the kernel can move it into the keychain. */
 export function crmInstallConfig(
   config: Record<string, unknown>,
 ): Record<string, JsonValue> {
   const saved: Record<string, JsonValue> = {
     base_url: requireCrmBaseUrl(config),
   };
-  const token = configString(config, CRM_TOKEN_FIELD);
-  if (token) {
-    saved[CRM_TOKEN_FIELD] = token;
+  const sharedSecret = configString(config, CRM_SHARED_SECRET_FIELD);
+  if (sharedSecret) {
+    saved[CRM_SHARED_SECRET_FIELD] = sharedSecret;
   }
   return saved;
 }
@@ -487,30 +479,34 @@ export function crmClientFromConfig(input: {
   env?: NodeJS.ProcessEnv;
   fetch?: CrmFetch;
   credentials_ref?: string;
-  /** Form token. When set, it wins over `REGENIC_CRM_TOKEN`. */
+  /** Explicit JWT. When set, it wins over `REGENIC_CRM_TOKEN`. */
   token?: string;
+  /** Form caller key. When set, it wins over `REGENIC_CRM_SHARED_SECRET`. */
+  sharedSecret?: string;
 } = {}): CrmClient {
   const env = input.env ?? process.env;
   const token = input.token !== undefined
     ? input.token.trim() || undefined
     : crmTokenFrom(env, input.credentials_ref);
+  const sharedSecret = input.sharedSecret !== undefined
+    ? input.sharedSecret.trim() || undefined
+    : crmSharedSecretFrom(env);
   return new CrmClient({
     baseUrl: resolveCrmBaseUrl(input.config ?? {}, env),
     token,
-    sharedSecret: crmSharedSecretFrom(env),
+    sharedSecret,
     timeoutMs: crmRequestTimeoutMs(env),
     fetch: input.fetch,
   });
 }
 
 /**
- * Token for one installation. The form value lives in the keychain.
- * An empty form still accepts `REGENIC_CRM_TOKEN`.
+ * Caller key for one installation. The form value lives in the keychain.
+ * An empty form still accepts `REGENIC_CRM_SHARED_SECRET`.
  */
-export async function resolveCrmToken(input: {
+export async function resolveCrmSharedSecret(input: {
   connectorType: string;
   installationId: string;
-  credentialsRef?: string;
   env?: NodeJS.ProcessEnv;
   secrets?: Pick<ConnectorSecrets, "read">;
 }): Promise<string | undefined> {
@@ -518,8 +514,16 @@ export async function resolveCrmToken(input: {
   let fromForm: string | undefined;
   try {
     fromForm = input.secrets
-      ? await input.secrets.read(input.connectorType, input.installationId, CRM_TOKEN_FIELD)
-      : await readInstallSecret(input.connectorType, input.installationId, CRM_TOKEN_FIELD);
+      ? await input.secrets.read(
+          input.connectorType,
+          input.installationId,
+          CRM_SHARED_SECRET_FIELD,
+        )
+      : await readInstallSecret(
+          input.connectorType,
+          input.installationId,
+          CRM_SHARED_SECRET_FIELD,
+        );
   } catch {
     fromForm = undefined;
   }
@@ -527,7 +531,7 @@ export async function resolveCrmToken(input: {
   if (pasted) {
     return pasted;
   }
-  return crmTokenFrom(env, input.credentialsRef);
+  return crmSharedSecretFrom(env);
 }
 
 export async function openCrmClient(input: {
@@ -540,21 +544,29 @@ export async function openCrmClient(input: {
   env?: NodeJS.ProcessEnv;
   fetch?: CrmFetch;
   secrets?: Pick<ConnectorSecrets, "read">;
-}): Promise<{ client: CrmClient; token: string | undefined; hasToken: boolean }> {
-  const token = await resolveCrmToken({
+}): Promise<{
+  client: CrmClient;
+  token: string | undefined;
+  hasToken: boolean;
+  sharedSecret: string | undefined;
+}> {
+  const env = input.env ?? process.env;
+  const token = crmTokenFrom(env, input.installation.credentials_ref);
+  const sharedSecret = await resolveCrmSharedSecret({
     connectorType: input.installation.connector_type,
     installationId: input.installation.id,
-    credentialsRef: input.installation.credentials_ref,
-    env: input.env,
+    env,
     secrets: input.secrets,
   });
   const client = crmClientFromConfig({
     config: input.installation.config,
-    env: input.env,
+    env,
     fetch: input.fetch,
+    credentials_ref: input.installation.credentials_ref,
     token: token ?? "",
+    sharedSecret: sharedSecret ?? "",
   });
-  return { client, token, hasToken: Boolean(token) };
+  return { client, token, hasToken: Boolean(token), sharedSecret };
 }
 
 export function crmRequestTimeoutMs(

@@ -241,7 +241,7 @@ describe("CRM drivers and plugins", () => {
     assert.equal(ops.form_version, 2);
     assert.equal(ops.fields[0].key, "base_url");
     assert.equal(ops.fields[0].required, true);
-    assert.equal(ops.fields[1].key, "token");
+    assert.equal(ops.fields[1].key, "shared_secret");
     assert.equal(ops.fields[1].secret, true);
     assert.equal(ops.fields[1].required, false);
     assert.equal(ops.fields.length, 2);
@@ -251,7 +251,7 @@ describe("CRM drivers and plugins", () => {
     );
     assert.equal(
       ops.prerequisites.some((item) => item.key === "REGENIC_CRM_SHARED_SECRET"),
-      true,
+      false,
     );
     assert.equal(
       ops.prerequisites.some((item) => item.key === "REGENIC_CRM_TOKEN"),
@@ -261,7 +261,7 @@ describe("CRM drivers and plugins", () => {
     assert.equal(order.channel_label, "catalog.channelLabel");
     assert.equal(order.singleton, true);
     assert.equal(order.fields[0].key, "base_url");
-    assert.equal(order.fields[1].key, "token");
+    assert.equal(order.fields[1].key, "shared_secret");
     assert.equal(order.fields[1].secret, true);
     assert.equal(order.fields.length, 2);
     assert.deepEqual(crmOrderReviewDriver.writeBackLabels("REJECTED"), [
@@ -304,17 +304,18 @@ describe("CRM drivers and plugins", () => {
       base_url: "https://crm.internal/api",
     });
     assert.equal(installed.credentials_ref, "env:REGENIC_CRM_TOKEN");
-    const withToken = crmOpsReviewDriver.install({
-      id: "ops-token",
+    const withSecret = crmOpsReviewDriver.install({
+      id: "ops-secret",
       org_id: "local-owner",
       config: {
         base_url: "https://crm.internal/api",
-        token: "jwt-1",
+        shared_secret: "cluster-secret",
       },
       now: "2026-08-26T00:00:00.000Z",
     });
-    assert.equal(withToken.config.base_url, "https://crm.internal/api");
-    assert.equal(withToken.config.token, "jwt-1");
+    assert.equal(withSecret.config.base_url, "https://crm.internal/api");
+    assert.equal(withSecret.config.shared_secret, "cluster-secret");
+    assert.equal(withSecret.config.token, undefined);
     assert.throws(
       () =>
         crmOpsReviewDriver.install({

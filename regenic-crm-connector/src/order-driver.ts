@@ -227,7 +227,7 @@ export async function mountOrderStream(
     now?: () => string;
   } = {},
 ) {
-  const { token, hasToken } = await openCrmClient({
+  const { hasToken, sharedSecret } = await openCrmClient({
     installation,
     env,
     fetch: extras.fetch,
@@ -243,7 +243,7 @@ export async function mountOrderStream(
       org_id: installation.org_id,
       base_url: configString(installation.config, "base_url"),
       credentials_ref: installation.credentials_ref,
-      token,
+      shared_secret: sharedSecret,
       env,
       fetch: extras.fetch,
       now: extras.now,
