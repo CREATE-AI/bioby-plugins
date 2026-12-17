@@ -4,8 +4,36 @@
   "private": true,
   "regenic": {
     "plugin": true,
+    "kind": "connector",
     "id": "@bioby/regenic-crm-connector",
-    "displayName": "CRM",
+    "displayName": "CRM review",
+    "displayNames": {
+      "en": "CRM review",
+      "zh": "CRM 待审"
+    },
+    "summaries": {
+      "en": "Sync email-submit reviews and orders waiting for human AI review, then send the conclusion back to CRM.",
+      "zh": "同步邮件提报待审和待人工的订单内审，再把结论写回 CRM。"
+    },
+    "capabilities": {
+      "en": [
+        "Sync email-submit tasks waiting for review",
+        "Sync orders waiting for human AI review",
+        "Send the conclusion back to CRM"
+      ],
+      "zh": [
+        "同步邮件提报待审",
+        "同步待人工的订单内审",
+        "把结论写回 CRM"
+      ]
+    },
+    "dataUse": {
+      "en": "Reads in-scope CRM tasks and orders, and sends the review conclusion back to CRM.",
+      "zh": "会读取范围内的 CRM 任务和订单，并把审核结论写回 CRM。"
+    },
+    "purpose": "tasks",
+    "connectionMode": "any",
+    "categories": ["tasks"],
     "engines": { "regenic": "1.0" },
     "contributes": {
       "drivers": ["crmOpsReviewDriver", "crmOrderReviewDriver"]
