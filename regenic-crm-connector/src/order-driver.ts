@@ -6,7 +6,6 @@ import {
   type ChannelDriver,
   type ConnectorHost,
   type ConnectorInstallation,
-  type JsonValue,
   type NewConnectorInstallation,
   type SyncSource,
 } from "@regenic/domain";
@@ -15,12 +14,11 @@ import {
   configString,
   crmCatalogFields,
   crmCatalogPrerequisites,
-  crmClientFromConfig,
-  crmHasToken,
+  crmInstallConfig,
   crmInstallDetail,
   crmProbeCatalog,
+  openCrmClient,
   mapCrmError,
-  requireCrmBaseUrl,
   type CrmFetch,
 } from "./crm-client";
 import {
@@ -57,7 +55,7 @@ export const crmOrderReviewDriver: CrmOrderReviewDriver = {
       org_id: input.org_id,
       connector_type: ORDER_CONNECTOR_TYPE,
       status: "enabled",
-      config: orderInstallConfig(input.config),
+      config: crmInstallConfig(input.config),
       credentials_ref: envCredentialsRef(CRM_TOKEN_ENV),
       created_at: input.now,
     };
@@ -112,9 +110,8 @@ export const crmOrderReviewDriver: CrmOrderReviewDriver = {
   },
 
   async bindSyncSource(installation, _host, env): Promise<SyncSource> {
-    return createCrmOrderSyncSource(
-      crmScopeOf(crmHasToken(env, installation.credentials_ref)),
-    );
+    const { hasToken } = await openCrmClient({ installation, env, secrets: _host.secrets });
+    return createCrmOrderSyncSource(crmScopeOf(hasToken));
   },
 
   async resolveThreadStream(installation, _thread, host, env) {
@@ -136,6 +133,7 @@ export const crmOrderReviewDriver: CrmOrderReviewDriver = {
       description: "catalog.orderDescription",
       credential_hint: "catalog.credentialHint",
       singleton: true,
+      form_version: 2,
       fields: crmCatalogFields(),
       prerequisites: crmCatalogPrerequisites(),
     };
@@ -165,11 +163,7 @@ export const crmOrderReviewDriver: CrmOrderReviewDriver = {
       return labels;
     }
     try {
-      const client = crmClientFromConfig({
-        config: installation.config,
-        env,
-        credentials_ref: installation.credentials_ref,
-      });
+      const { client } = await openCrmClient({ installation, env });
       await Promise.all(
         wanted.map(async (thread) => {
           const orderId = thread.target.slice("order:".length);
@@ -192,14 +186,8 @@ export const crmOrderReviewDriver: CrmOrderReviewDriver = {
       return [];
     }
     try {
-      return await listOrderPrompts(
-        crmClientFromConfig({
-          config: installation.config,
-          env,
-          credentials_ref: installation.credentials_ref,
-        }),
-        thread.target,
-      );
+      const { client } = await openCrmClient({ installation, env, secrets: _host.secrets });
+      return await listOrderPrompts(client, thread.target);
     } catch (error) {
       mapCrmError(error, "sync");
     }
@@ -213,34 +201,22 @@ export const crmOrderReviewDriver: CrmOrderReviewDriver = {
       );
     }
     try {
+      const { client, hasToken } = await openCrmClient({
+        installation,
+        env,
+        secrets: _host.secrets,
+      });
       return await answerOrderPrompt(
-        crmClientFromConfig({
-          config: installation.config,
-          env,
-          credentials_ref: installation.credentials_ref,
-        }),
+        client,
         thread.target,
         answer,
-        (orderId) =>
-          releaseOrderOpenWindow(
-            installation.id,
-            crmScopeOf(crmHasToken(env, installation.credentials_ref)),
-            orderId,
-          ),
+        (orderId) => releaseOrderOpenWindow(installation.id, crmScopeOf(hasToken), orderId),
       );
     } catch (error) {
       mapCrmError(error, "send");
     }
   },
 };
-
-export function orderInstallConfig(
-  config: Record<string, unknown>,
-): Record<string, JsonValue> {
-  return {
-    base_url: requireCrmBaseUrl(config),
-  };
-}
 
 export async function mountOrderStream(
   host: ConnectorHost,
@@ -251,7 +227,13 @@ export async function mountOrderStream(
     now?: () => string;
   } = {},
 ) {
-  const scope = crmScopeOf(crmHasToken(env, installation.credentials_ref));
+  const { token, hasToken } = await openCrmClient({
+    installation,
+    env,
+    fetch: extras.fetch,
+    secrets: host.secrets,
+  });
+  const scope = crmScopeOf(hasToken);
   const streamKey = orderStreamKey(scope);
   if (!host.get("connectors").getStream(installation.id, streamKey)) {
     const openWindowLedger = new OpenWindowLedger();
@@ -261,6 +243,7 @@ export async function mountOrderStream(
       org_id: installation.org_id,
       base_url: configString(installation.config, "base_url"),
       credentials_ref: installation.credentials_ref,
+      token,
       env,
       fetch: extras.fetch,
       now: extras.now,

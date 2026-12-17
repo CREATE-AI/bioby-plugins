@@ -1,8 +1,11 @@
 import {
   ChannelDriverError,
   readEnvCredential,
+  readInstallSecret,
   type ConnectorCatalogProbe,
+  type ConnectorSecrets,
   type DriverCatalogField,
+  type JsonValue,
 } from "@regenic/domain";
 import {
   parseOpsCompleteAction,
@@ -18,13 +21,26 @@ export const CRM_INTERNAL_SERVICE_HEADER = "X-Internal-Service";
 export const CRM_INTERNAL_KEY_HEADER = "X-Regenic-Key";
 export const CRM_REVIEWER = "regenic";
 
+export const CRM_TOKEN_FIELD = "token";
+
 export function crmCatalogFields(extra: DriverCatalogField[] = []): DriverCatalogField[] {
   return [
     {
       key: "base_url",
+      type: "string",
       label: "field.baseUrl",
       required: true,
       placeholder: "field.baseUrl.placeholder",
+    },
+    {
+      key: CRM_TOKEN_FIELD,
+      type: "string",
+      widget: "password",
+      secret: true,
+      label: "field.token",
+      required: false,
+      placeholder: "field.token.placeholder",
+      description: "field.token.hint",
     },
     ...extra,
   ];
@@ -39,14 +55,21 @@ export function crmCatalogPrerequisites() {
       required: false,
       hint: "prereq.secret.hint",
     },
-    {
-      kind: "env" as const,
-      key: CRM_TOKEN_ENV,
-      label: "prereq.token",
-      required: false,
-      hint: "prereq.token.hint",
-    },
   ];
+}
+
+/** Config returned to the kernel. A pasted token stays here so the kernel can move it into the keychain. */
+export function crmInstallConfig(
+  config: Record<string, unknown>,
+): Record<string, JsonValue> {
+  const saved: Record<string, JsonValue> = {
+    base_url: requireCrmBaseUrl(config),
+  };
+  const token = configString(config, CRM_TOKEN_FIELD);
+  if (token) {
+    saved[CRM_TOKEN_FIELD] = token;
+  }
+  return saved;
 }
 
 /**
@@ -464,15 +487,74 @@ export function crmClientFromConfig(input: {
   env?: NodeJS.ProcessEnv;
   fetch?: CrmFetch;
   credentials_ref?: string;
+  /** Form token. When set, it wins over `REGENIC_CRM_TOKEN`. */
+  token?: string;
 } = {}): CrmClient {
   const env = input.env ?? process.env;
+  const token = input.token !== undefined
+    ? input.token.trim() || undefined
+    : crmTokenFrom(env, input.credentials_ref);
   return new CrmClient({
     baseUrl: resolveCrmBaseUrl(input.config ?? {}, env),
-    token: crmTokenFrom(env, input.credentials_ref),
+    token,
     sharedSecret: crmSharedSecretFrom(env),
     timeoutMs: crmRequestTimeoutMs(env),
     fetch: input.fetch,
   });
+}
+
+/**
+ * Token for one installation. The form value lives in the keychain.
+ * An empty form still accepts `REGENIC_CRM_TOKEN`.
+ */
+export async function resolveCrmToken(input: {
+  connectorType: string;
+  installationId: string;
+  credentialsRef?: string;
+  env?: NodeJS.ProcessEnv;
+  secrets?: Pick<ConnectorSecrets, "read">;
+}): Promise<string | undefined> {
+  const env = input.env ?? process.env;
+  let fromForm: string | undefined;
+  try {
+    fromForm = input.secrets
+      ? await input.secrets.read(input.connectorType, input.installationId, CRM_TOKEN_FIELD)
+      : await readInstallSecret(input.connectorType, input.installationId, CRM_TOKEN_FIELD);
+  } catch {
+    fromForm = undefined;
+  }
+  const pasted = fromForm?.trim();
+  if (pasted) {
+    return pasted;
+  }
+  return crmTokenFrom(env, input.credentialsRef);
+}
+
+export async function openCrmClient(input: {
+  installation: {
+    id: string;
+    connector_type: string;
+    config?: Record<string, unknown>;
+    credentials_ref?: string;
+  };
+  env?: NodeJS.ProcessEnv;
+  fetch?: CrmFetch;
+  secrets?: Pick<ConnectorSecrets, "read">;
+}): Promise<{ client: CrmClient; token: string | undefined; hasToken: boolean }> {
+  const token = await resolveCrmToken({
+    connectorType: input.installation.connector_type,
+    installationId: input.installation.id,
+    credentialsRef: input.installation.credentials_ref,
+    env: input.env,
+    secrets: input.secrets,
+  });
+  const client = crmClientFromConfig({
+    config: input.installation.config,
+    env: input.env,
+    fetch: input.fetch,
+    token: token ?? "",
+  });
+  return { client, token, hasToken: Boolean(token) };
 }
 
 export function crmRequestTimeoutMs(

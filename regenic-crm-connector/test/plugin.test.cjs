@@ -238,9 +238,13 @@ describe("CRM drivers and plugins", () => {
       "CRM 运营待审",
     );
     assert.equal(ops.singleton, true);
+    assert.equal(ops.form_version, 2);
     assert.equal(ops.fields[0].key, "base_url");
     assert.equal(ops.fields[0].required, true);
-    assert.equal(ops.fields.length, 1);
+    assert.equal(ops.fields[1].key, "token");
+    assert.equal(ops.fields[1].secret, true);
+    assert.equal(ops.fields[1].required, false);
+    assert.equal(ops.fields.length, 2);
     assert.equal(
       ops.prerequisites.some((item) => item.key === "REGENIC_CRM_BASE_URL"),
       false,
@@ -251,13 +255,15 @@ describe("CRM drivers and plugins", () => {
     );
     assert.equal(
       ops.prerequisites.some((item) => item.key === "REGENIC_CRM_TOKEN"),
-      true,
+      false,
     );
     assert.equal(order.title, "catalog.orderTitle");
     assert.equal(order.channel_label, "catalog.channelLabel");
     assert.equal(order.singleton, true);
     assert.equal(order.fields[0].key, "base_url");
-    assert.equal(order.fields.length, 1);
+    assert.equal(order.fields[1].key, "token");
+    assert.equal(order.fields[1].secret, true);
+    assert.equal(order.fields.length, 2);
     assert.deepEqual(crmOrderReviewDriver.writeBackLabels("REJECTED"), [
       "REJECTED",
       "不通过",
@@ -298,6 +304,17 @@ describe("CRM drivers and plugins", () => {
       base_url: "https://crm.internal/api",
     });
     assert.equal(installed.credentials_ref, "env:REGENIC_CRM_TOKEN");
+    const withToken = crmOpsReviewDriver.install({
+      id: "ops-token",
+      org_id: "local-owner",
+      config: {
+        base_url: "https://crm.internal/api",
+        token: "jwt-1",
+      },
+      now: "2026-08-26T00:00:00.000Z",
+    });
+    assert.equal(withToken.config.base_url, "https://crm.internal/api");
+    assert.equal(withToken.config.token, "jwt-1");
     assert.throws(
       () =>
         crmOpsReviewDriver.install({

@@ -9,6 +9,7 @@ const {
   crmClientFromEnv,
   crmHasToken,
   crmProbeCatalog,
+  resolveCrmToken,
   crmRequestTimeoutMs,
   isOpsWindowParked,
   occupiesOpsWindow,
@@ -53,6 +54,37 @@ describe("CrmClient", () => {
     assert.equal(crmHasToken(env, "env:REGENIC_CRM_TOKEN"), true);
     assert.equal(crmHasToken(env, "keychain:crm"), false);
     assert.equal(crmHasToken({ REGENIC_CRM_BASE_URL: "https://crm.internal" }), false);
+  });
+
+  it("prefers the form token over REGENIC_CRM_TOKEN", async () => {
+    const env = { REGENIC_CRM_TOKEN: "env-token" };
+    const form = await resolveCrmToken({
+      connectorType: "crm-ops-review",
+      installationId: "ops-1",
+      credentialsRef: "env:REGENIC_CRM_TOKEN",
+      env,
+      secrets: { async read() { return "form-jwt"; } },
+    });
+    assert.equal(form, "form-jwt");
+    const fallback = await resolveCrmToken({
+      connectorType: "crm-ops-review",
+      installationId: "ops-1",
+      credentialsRef: "env:REGENIC_CRM_TOKEN",
+      env,
+      secrets: { async read() { return undefined; } },
+    });
+    assert.equal(fallback, "env-token");
+    const fetch = createFetch({
+      "GET /api/internal/regenic/pending-ops-tasks": jsonResponse(200, { items: [] }),
+    });
+    const client = crmClientFromConfig({
+      config: { base_url: "https://crm.internal/api" },
+      env,
+      token: "form-jwt",
+      fetch,
+    });
+    await client.listPendingOpsTasks();
+    assert.equal(fetch.calls[0].headers.authorization, "Bearer form-jwt");
   });
 
   it("sends caller key headers from REGENIC_CRM_SHARED_SECRET, not Authorization", async () => {

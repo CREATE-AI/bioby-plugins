@@ -9,6 +9,7 @@
 | 字段 | 必填 | 作用 |
 |---|---|---|
 | `base_url` | 是 | CRM 内网基址，须含 `/api`，例如 `https://crm-host/api` |
+| `token` | 否 | 提报运营的 JWT。填写后只同步该账号的待审；留空则同步全部。保存后由内核放进钥匙串，不留在安装配置里 |
 
 范围内待审都会同步（分页拉取，每页 100）。同时开跑几条在 Recipe「同时处理」，连接器不再设处理窗口。邮件提报里 `LEAVE_PENDING` / complete 400 不再 ingest。
 
@@ -18,7 +19,7 @@
 |---|---|---|
 | `REGENIC_CRM_CONNECTOR` 或 `REGENIC_PLUGIN_DIR` | 是 | 让公开引擎加载本私有包 |
 | `REGENIC_CRM_SHARED_SECRET` | 生产必填 | 与 CRM 的 `INTERNAL_AUTH_REGENIC_SHARED_SECRET` 相同。请求头 `X-Internal-Service: regenic` + `X-Regenic-Key`。不要放进 `REGENIC_CRM_TOKEN` |
-| `REGENIC_CRM_TOKEN` | 否 | 提报运营的 **JWT**。有则只拉该账号的待审对象；非法 JWT 必须 `401`，不得降级成全量 |
+| `REGENIC_CRM_TOKEN` | 否 | 表单没填 token 时的 JWT。有则只拉该账号的待审对象；非法 JWT 必须 `401`，不得降级成全量。表单里的 token 优先于它 |
 | `REGENIC_CRM_REQUEST_TIMEOUT_MS` | 否 | CRM HTTP 截止，默认 `120000`（2 分钟）。须小于内核 poll/sync 超时 |
 
 写回审核人 / 操作者一律由 CRM 记为 `regenic`，与是否带 token 无关。

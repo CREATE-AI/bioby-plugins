@@ -183,7 +183,7 @@ CRM 两层鉴权互不替代：
 
 未分配提报运营的任务：只出现在无 token。同时开跑几条在 Recipe「同时处理」。
 
-连接器表单：`base_url` 必填（含 `/api`）。环境变量：生产设 `REGENIC_CRM_SHARED_SECRET`（调用方密钥）；`REGENIC_CRM_TOKEN` 选填（JWT 范围）。不要用启动环境变量指定 CRM 地址。旧安装仅有 `REGENIC_CRM_BASE_URL` 时 sync 仍回退 env；重新保存必须走表单。
+连接器表单：`base_url` 必填（含 `/api`）；`token` 选填，是提报运营 JWT，保存后进钥匙串，不留在安装配置里。环境变量：生产设 `REGENIC_CRM_SHARED_SECRET`（调用方密钥）。表单没填 token 时仍可读 `REGENIC_CRM_TOKEN`。不要用启动环境变量指定 CRM 地址。旧安装仅有 `REGENIC_CRM_BASE_URL` 时 sync 仍回退 env；重新保存必须走表单。
 
 ### 10.2 对账
 

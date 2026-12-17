@@ -10,9 +10,13 @@ export const crmLocaleTables = defineLocaleTables({
     "catalog.orderDescription":
       "Private plugin. Pulls in-scope orders waiting for human AI review. How many run at once is Recipe max concurrent.",
     "catalog.credentialHint":
-      "CRM base URL in the form; REGENIC_CRM_SHARED_SECRET for prod caller auth; REGENIC_CRM_TOKEN optional JWT",
+      "CRM base URL is required. The reporting-ops token is optional; leave it blank to sync every pending row. Production caller auth still uses REGENIC_CRM_SHARED_SECRET.",
     "field.baseUrl": "CRM base URL",
     "field.baseUrl.placeholder": "https://crm-host/api",
+    "field.token": "Reporting-ops token",
+    "field.token.placeholder": "Optional JWT",
+    "field.token.hint":
+      "When set, CRM must scope to that reporting-ops user. Leave blank to sync every pending row, or to keep using REGENIC_CRM_TOKEN. Do not paste the shared secret here.",
     "prereq.secret": "CRM internal shared secret",
     "prereq.secret.hint":
       "Production CRM: same value as INTERNAL_AUTH_REGENIC_SHARED_SECRET. Sent as X-Regenic-Key, not Authorization.",
@@ -37,9 +41,13 @@ export const crmLocaleTables = defineLocaleTables({
     "catalog.orderDescription":
       "私有插件。范围内待人工内审订单都会同步。同时开跑几条在 Recipe「同时处理」。",
     "catalog.credentialHint":
-      "表单填 CRM 基址；生产用 REGENIC_CRM_SHARED_SECRET 做调用方鉴权；REGENIC_CRM_TOKEN 可选 JWT",
+      "CRM 基址必填。提报运营 token 选填，留空则同步全部待审。生产调用方密钥仍用环境变量 REGENIC_CRM_SHARED_SECRET。",
     "field.baseUrl": "CRM 基址",
     "field.baseUrl.placeholder": "https://crm-host/api",
+    "field.token": "提报运营 token",
+    "field.token.placeholder": "可选 JWT",
+    "field.token.hint":
+      "填写后只同步该账号的待审。留空则同步全部，或继续用环境变量 REGENIC_CRM_TOKEN。不要把共享密钥填在这里。",
     "prereq.secret": "CRM 内部共享密钥",
     "prereq.secret.hint":
       "生产与 INTERNAL_AUTH_REGENIC_SHARED_SECRET 相同。走 X-Regenic-Key，不要放进 Authorization。",

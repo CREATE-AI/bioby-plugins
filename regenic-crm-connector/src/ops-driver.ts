@@ -6,7 +6,6 @@ import {
   type ChannelDriver,
   type ConnectorHost,
   type ConnectorInstallation,
-  type JsonValue,
   type NewConnectorInstallation,
   type SyncSource,
 } from "@regenic/domain";
@@ -15,12 +14,11 @@ import {
   configString,
   crmCatalogFields,
   crmCatalogPrerequisites,
-  crmClientFromConfig,
-  crmHasToken,
+  crmInstallConfig,
   crmInstallDetail,
   crmProbeCatalog,
+  openCrmClient,
   mapCrmError,
-  requireCrmBaseUrl,
   type CrmFetch,
 } from "./crm-client";
 import {
@@ -57,7 +55,7 @@ export const crmOpsReviewDriver: CrmOpsReviewDriver = {
       org_id: input.org_id,
       connector_type: OPS_CONNECTOR_TYPE,
       status: "enabled",
-      config: opsInstallConfig(input.config),
+      config: crmInstallConfig(input.config),
       credentials_ref: envCredentialsRef(CRM_TOKEN_ENV),
       created_at: input.now,
     };
@@ -112,9 +110,8 @@ export const crmOpsReviewDriver: CrmOpsReviewDriver = {
   },
 
   async bindSyncSource(installation, _host, env): Promise<SyncSource> {
-    return createCrmOpsSyncSource(
-      crmScopeOf(crmHasToken(env, installation.credentials_ref)),
-    );
+    const { hasToken } = await openCrmClient({ installation, env, secrets: _host.secrets });
+    return createCrmOpsSyncSource(crmScopeOf(hasToken));
   },
 
   async resolveThreadStream(installation, _thread, host, env) {
@@ -136,6 +133,7 @@ export const crmOpsReviewDriver: CrmOpsReviewDriver = {
       description: "catalog.opsDescription",
       credential_hint: "catalog.credentialHint",
       singleton: true,
+      form_version: 2,
       fields: crmCatalogFields(),
       prerequisites: crmCatalogPrerequisites(),
     };
@@ -163,11 +161,7 @@ export const crmOpsReviewDriver: CrmOpsReviewDriver = {
       return labels;
     }
     try {
-      const client = crmClientFromConfig({
-        config: installation.config,
-        env,
-        credentials_ref: installation.credentials_ref,
-      });
+      const { client } = await openCrmClient({ installation, env });
       await Promise.all(
         wanted.map(async (thread) => {
           const taskId = thread.target.slice("ops_task:".length);
@@ -190,14 +184,8 @@ export const crmOpsReviewDriver: CrmOpsReviewDriver = {
       return [];
     }
     try {
-      return await listOpsPrompts(
-        crmClientFromConfig({
-          config: installation.config,
-          env,
-          credentials_ref: installation.credentials_ref,
-        }),
-        thread.target,
-      );
+      const { client } = await openCrmClient({ installation, env, secrets: _host.secrets });
+      return await listOpsPrompts(client, thread.target);
     } catch (error) {
       mapCrmError(error, "sync");
     }
@@ -211,29 +199,22 @@ export const crmOpsReviewDriver: CrmOpsReviewDriver = {
       );
     }
     try {
+      const { client, hasToken } = await openCrmClient({
+        installation,
+        env,
+        secrets: _host.secrets,
+      });
       return await answerOpsPrompt(
-        crmClientFromConfig({
-          config: installation.config,
-          env,
-          credentials_ref: installation.credentials_ref,
-        }),
+        client,
         thread.target,
         answer,
-        (taskId) => releaseOpsOpenWindow(installation.id, crmScopeOf(crmHasToken(env, installation.credentials_ref)), taskId),
+        (taskId) => releaseOpsOpenWindow(installation.id, crmScopeOf(hasToken), taskId),
       );
     } catch (error) {
       mapCrmError(error, "send");
     }
   },
 };
-
-export function opsInstallConfig(
-  config: Record<string, unknown>,
-): Record<string, JsonValue> {
-  return {
-    base_url: requireCrmBaseUrl(config),
-  };
-}
 
 export async function mountOpsStream(
   host: ConnectorHost,
@@ -244,7 +225,13 @@ export async function mountOpsStream(
     now?: () => string;
   } = {},
 ) {
-  const scope = crmScopeOf(crmHasToken(env, installation.credentials_ref));
+  const { token, hasToken } = await openCrmClient({
+    installation,
+    env,
+    fetch: extras.fetch,
+    secrets: host.secrets,
+  });
+  const scope = crmScopeOf(hasToken);
   const streamKey = opsStreamKey(scope);
   if (!host.get("connectors").getStream(installation.id, streamKey)) {
     const openWindowLedger = new OpenWindowLedger();
@@ -254,6 +241,7 @@ export async function mountOpsStream(
       org_id: installation.org_id,
       base_url: configString(installation.config, "base_url"),
       credentials_ref: installation.credentials_ref,
+      token,
       env,
       fetch: extras.fetch,
       now: extras.now,
