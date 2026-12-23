@@ -6,6 +6,7 @@ export const COLLECTION_STATUS_CODES = ["COLLECTING", "COLLECTED"] as const;
 export const PROJECT_LEVEL_CODES = ["LARGE", "MEDIUM", "SMALL"] as const;
 export const PROJECT_STATUS_CODES = ["DRAFT", "IN_PROGRESS", "PAUSED", "ENDED"] as const;
 export const REQUIRE_SAMPLE_CODES = ["YES", "NO"] as const;
+export const REGENIC_PAUSED_CODES = ["YES", "NO"] as const;
 
 export const SOURCE = "crm-delivery";
 export const CONNECTOR_TYPE = "crm-delivery-sync";
@@ -72,6 +73,12 @@ export function subjectCatalog(): SubjectCatalog {
           { value: "YES", label: "humanReview.YES" },
           { value: "NO", label: "humanReview.NO" },
         ],
+      },
+      {
+        key: "regenic_paused",
+        label: "attribute.regenicPaused",
+        type: "enum",
+        options: REGENIC_PAUSED_CODES.map((code) => ({ value: code, label: `regenicPaused.${code}` })),
       },
     ],
   } as SubjectCatalog;

@@ -94,6 +94,8 @@ export interface OrderDoc {
   reviewHint?: string;
   reviewHandler?: string;
   reviewAt?: string;
+  /** project_fields.regenicPaused。只有 true 才是运营暂停了这张订单的回邮和巡检。 */
+  regenicPaused?: boolean;
   follows: FollowDoc[];
   /** paymentWorkflow.collectionRecords。没有回款时是空数组。 */
   collections?: CollectionDoc[];

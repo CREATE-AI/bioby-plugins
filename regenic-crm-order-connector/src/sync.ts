@@ -821,6 +821,7 @@ function upgradeContextCard(
 ): void {
   // 第 5 版只收过订单卡片，字段是后来加的。第 6 版的状态写的是中文名，第 7 版改成编码。
   // 第 8 版曾把项目状态和是否寄样写进订单会话。第 9 版拿掉这两项，改成待人工。
+  // 第 10 版加上是否暂停 regenic。
   // 停在旧版的订单再写一次，已经结束、不再变化的订单也会换过来。
   if ((cursor.face ?? 0) === 5 || cursor.face === 6) {
     const rewrite = contextRewrite(order, project, cursor).map((step) => (
@@ -830,10 +831,10 @@ function upgradeContextCard(
       emit(order, conversationLabel(order, project), cursor, records, rewrite);
       cursor.projectFp = shortHash(JSON.stringify(contextFingerprint(order, project)));
     }
-    cursor.face = 9;
+    cursor.face = 10;
     return;
   }
-  if ((cursor.face ?? 0) >= 9) {
+  if ((cursor.face ?? 0) >= 10) {
     return;
   }
   const steps = collapseExtraContext(order, project, cursor);
@@ -846,8 +847,8 @@ function upgradeContextCard(
     emit(order, conversationLabel(order, project), cursor, records, steps);
     cursor.projectFp = shortHash(JSON.stringify(contextFingerprint(order, project)));
   }
-  // 这一版已经带待人工。新游标直接记到第 9 版，避免下一轮把同一张卡片再写一遍。
-  cursor.face = 9;
+  // 这一版已经带是否暂停 regenic。新游标直接记到第 10 版，避免下一轮把同一张卡片再写一遍。
+  cursor.face = 10;
 }
 
 function collapseExtraContext(
@@ -1031,6 +1032,7 @@ function orderFace(order: OrderDoc): Record<string, string> | undefined {
   const selected = collectionDay(order.selectedTime);
   if (selected) face.selected_on = selected;
   face.human_review = order.reviewNeeded === true ? "YES" : "NO";
+  face.regenic_paused = order.regenicPaused === true ? "YES" : "NO";
   return Object.keys(face).length > 0 ? face : undefined;
 }
 
@@ -1454,6 +1456,7 @@ function contextText(order: OrderDoc, project: ProjectDoc | null): string {
     `结算方式：${settlementLabel(order.settlementMethod)}`,
     `交付状态：${statusLabel(order.status)}`,
     `待人工：${order.reviewNeeded === true ? "是" : "否"}`,
+    `是否暂停 regenic：${order.regenicPaused === true ? "是" : "否"}`,
   ];
   if (showsAwaitingCustomerFeedback(order.status, order.awaitingCustomerFeedback)) {
     lines.push(`待客户反馈：${awaitingFeedbackNote(order)}`);

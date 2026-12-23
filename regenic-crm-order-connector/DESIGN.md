@@ -60,7 +60,7 @@ CRM 后端是 `bioby-email`，订单在 MongoDB 的 `project_fields`。前端 `b
 | `project_field_change_logs` | 订单变更日志，按 `projectFieldId` 查 |
 | `delivery_decision_items` | 决策事项。给客户/运营的话在 `askJson` 里 |
 
-订单上下文对照 `DeliveryOrderAgentInboxHistoryAssembler` 放进信封的 `projectOrderContext`：`projectName`、`briefUrl`、`briefType`、`briefText`、`brandProjectInfo`、`brandProjectInfoEnglish`、`demands`。再加上这张订单自己的达人昵称、平台、链接、对外报价、达人报价、结算方式（账期或预充值，没记就写未记录）、当前交付状态，以及所属项目的 `项目 ID`、`项目会话：crm-project:<项目id>` 和 `是否寄样`（见第 11 节）。`是否寄样` 读项目上的 `requireSample`，只有 `true` 写成「是」，空和 `false` 写成「否」。项目改了这一项，下一次检查改写订单会话的上下文卡片。有值才写这些链接：`脚本链接`（`finalScriptLink`，再加上脚本审核跟进和脚本审核材料里的链接）、`视频草稿链接`（视频草稿审核跟进的附件，以及视频草稿审核材料）、`发布链接`（`publishLinks`，没有列表时用 `publishLink`）。跟进正文下面会带上 `附件：`。已经同步过的订单，上下文会再改写一次，把这些链接补上；之后链接变了，改的仍是这一条 `<订单id>:context`，不另起一条。有值才写 `选中备注`（`selectedWorkflow.selectedRemark`，客户怎么选的）。跟进弹窗里「仅供交付填写」的三项也写进来，给 DSH 砍价和谈判用：`内部砍价价格`（`targetBargainPrice`）、`合作权益`（`cooperationBenefitsManual` 为 true 时用订单的 `cooperationBenefits`，否则用项目 `benefits`，项目没有再用订单值）、`客户其他需求`（`customerOtherRequirements`）。这三项前面有一行「要和达人谈的条件（交付填写，不代表达人已同意）：」。它们是我们发邮件时带上的条件，不代表达人已经同意。这几项里的换行合成空格；空的项不参与比对，所以没填的旧订单不会因为空字段改写上下文，填了或改了会改写这一条。以前按更新时间另起的 `<订单id>:context-<时间>` 会作废一次，内容收回 `:context`。订单上的合作方式、交付物清单仍然不写进上下文。达人同意了什么，看会话里的往来邮件：说话人是「我们」、「运营·某某」或「交付引擎」这类自动发信方的是我们发的，说话人是达人的是达人回的。服务费只出现在给运营看的步骤里，不写进给客户的通知。
+订单上下文对照 `DeliveryOrderAgentInboxHistoryAssembler` 放进信封的 `projectOrderContext`：`projectName`、`briefUrl`、`briefType`、`briefText`、`brandProjectInfo`、`brandProjectInfoEnglish`、`demands`。再加上这张订单自己的达人昵称、平台、链接、对外报价、达人报价、结算方式（账期或预充值，没记就写未记录）、当前交付状态、`待人工`、`是否暂停 regenic`，以及所属项目的 `项目 ID`、`项目会话：crm-project:<项目id>` 和 `是否寄样`（见第 11 节）。`是否暂停 regenic` 读订单上的 `regenicPaused`，只有 `true` 写成「是」，空和 `false` 写成「否」。`是否寄样` 读项目上的 `requireSample`，只有 `true` 写成「是」，空和 `false` 写成「否」。项目改了这一项，下一次检查改写订单会话的上下文卡片。有值才写这些链接：`脚本链接`（`finalScriptLink`，再加上脚本审核跟进和脚本审核材料里的链接）、`视频草稿链接`（视频草稿审核跟进的附件，以及视频草稿审核材料）、`发布链接`（`publishLinks`，没有列表时用 `publishLink`）。跟进正文下面会带上 `附件：`。已经同步过的订单，上下文会再改写一次，把这些链接补上；之后链接变了，改的仍是这一条 `<订单id>:context`，不另起一条。有值才写 `选中备注`（`selectedWorkflow.selectedRemark`，客户怎么选的）。跟进弹窗里「仅供交付填写」的三项也写进来，给 DSH 砍价和谈判用：`内部砍价价格`（`targetBargainPrice`）、`合作权益`（`cooperationBenefitsManual` 为 true 时用订单的 `cooperationBenefits`，否则用项目 `benefits`，项目没有再用订单值）、`客户其他需求`（`customerOtherRequirements`）。这三项前面有一行「要和达人谈的条件（交付填写，不代表达人已同意）：」。它们是我们发邮件时带上的条件，不代表达人已经同意。这几项里的换行合成空格；空的项不参与比对，所以没填的旧订单不会因为空字段改写上下文，填了或改了会改写这一条。以前按更新时间另起的 `<订单id>:context-<时间>` 会作废一次，内容收回 `:context`。订单上的合作方式、交付物清单仍然不写进上下文。达人同意了什么，看会话里的往来邮件：说话人是「我们」、「运营·某某」或「交付引擎」这类自动发信方的是我们发的，说话人是达人的是达人回的。服务费只出现在给运营看的步骤里，不写进给客户的通知。
 
 邮件对照订单详情页的「邮件和跟进」，查询方式和 `InfluencerCampaignReplyLookup.loadThread` 相同，再按 `DecisionContextLoader.thisOrder` 滤到这张单：
 
@@ -124,7 +124,7 @@ GitHub Actions 里，一次运行是一条时间线。每一步有固定名字�
 
 列表标题用达人昵称和项目名，例如「小明 · 某品牌春季」。能力声明 `list_title: "conversation"`，每条记录带 `conversation_label`。`unit_kind` 用 `crm-delivery.order`，词表里的中文是「交付订单」。同一张订单的每条记录都盖这个类型。AI 内审仍用它自己的类型 `crm.order_review` 和标题「项目名 · AI 内审待人工」。
 
-订单会话的动态属性写在上下文卡片上：交付状态、回款状态、达人、链接、选中日期、待人工。待人工读 `deliveryHumanReviewNeeded`，打开是 `YES`，否则是 `NO`。上下文正文也写 `待人工：是` 或 `待人工：否`。标记打上或清掉，都改写这一张卡片。已经写下的 `[给客户]`、`[给运营]` 通知仍留着。项目状态和是否寄样不写进订单会话的动态属性。
+订单会话的动态属性写在上下文卡片上：交付状态、回款状态、达人、链接、选中日期、待人工、是否暂停 regenic。待人工读 `deliveryHumanReviewNeeded`，打开是 `YES`，否则是 `NO`。是否暂停 regenic 读 `regenicPaused`，打开是 `YES`，否则是 `NO`。上下文正文也写 `待人工：是` 或 `待人工：否`，以及 `是否暂停 regenic：是` 或 `是否暂停 regenic：否`。标记打上或清掉，都改写这一张卡片。已经写下的 `[给客户]`、`[给运营]` 通知仍留着。项目状态和是否寄样不写进订单会话的动态属性。
 
 能力只开同步。不回复、不在 Regenic 里新建 CRM 订单。
 

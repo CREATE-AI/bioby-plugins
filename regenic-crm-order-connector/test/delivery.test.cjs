@@ -732,7 +732,7 @@ test("delivery threads do not match the AI review source", () => {
   const fields = crmDeliverySyncDriver.subjectCatalog().conversation_fields;
   assert.deepEqual(
     fields.map((field) => field.key),
-    ["delivery_status", "collection_status", "creator_name", "creator_url", "selected_on", "human_review"],
+    ["delivery_status", "collection_status", "creator_name", "creator_url", "selected_on", "human_review", "regenic_paused"],
   );
 });
 
@@ -1959,7 +1959,7 @@ test("stored system steps are rewritten with a readable speaker", async () => {
   const ops = page.records.find((record) => record.external_id.endsWith("-ops"));
   assert.equal(ops.operation, "revise");
   assert.equal(recordSpeaker(ops), "给运营");
-  assert.equal(page.cursor.face, 9);
+  assert.equal(page.cursor.face, 10);
 });
 
 test("an order card with status names is rewritten once with status codes", async () => {
@@ -1982,9 +1982,11 @@ test("an order card with status names is rewritten once with status codes", asyn
   assert.equal(recordSurface(context).conversation_attributes.delivery_status, "FOLLOWING");
   assert.equal(recordSurface(context).conversation_attributes.selected_on, "2026-11-01");
   assert.equal(recordSurface(context).conversation_attributes.human_review, "NO");
+  assert.equal(recordSurface(context).conversation_attributes.regenic_paused, "NO");
+  assert.match(recordText(context), /是否暂停 regenic：否/);
   assert.equal("project_status" in recordSurface(context).conversation_attributes, false);
   assert.equal("require_sample" in recordSurface(context).conversation_attributes, false);
-  assert.equal(page.cursor.face, 9);
+  assert.equal(page.cursor.face, 10);
   const again = await advanceDelivery({
     orderId: "a",
     order: order({ status: "FOLLOWING", selectedTime: "2026-11-01T08:00:00.000Z" }),
@@ -2019,7 +2021,49 @@ test("an already synced order card picks up the waiting-for-person mark", async 
   assert.equal(recordSurface(context).conversation_attributes.human_review, "YES");
   assert.equal("project_status" in recordSurface(context).conversation_attributes, false);
   assert.equal("require_sample" in recordSurface(context).conversation_attributes, false);
-  assert.equal(page.cursor.face, 9);
+  assert.equal(page.cursor.face, 10);
+});
+
+test("an already synced order card picks up the regenic pause mark", async () => {
+  const cursor = emptyOrderCursor();
+  cursor.stage = "live";
+  cursor.face = 9;
+  cursor.status = "FOLLOWING";
+  cursor.fp.context = "old";
+  cursor.projectFp = "old";
+  const page = await advanceDelivery({
+    orderId: "a",
+    order: order({ status: "FOLLOWING", regenicPaused: true }),
+    project: project(),
+    store: emptyStore(),
+    cursor,
+    pageSize: 20,
+    now: "2026-11-07T03:00:00.000Z",
+  });
+  const context = page.records.find((record) => record.external_id.endsWith(":context"));
+  assert.equal(context.operation, "revise");
+  assert.match(recordText(context), /是否暂停 regenic：是/);
+  assert.equal(recordSurface(context).conversation_attributes.regenic_paused, "YES");
+  assert.equal(page.cursor.face, 10);
+});
+
+test("clearing the regenic pause mark revises the order card", async () => {
+  const first = await runUntilLive(order({ regenicPaused: true }), project());
+  const card = first.records.find((record) => record.external_id.endsWith(":context"));
+  assert.match(recordText(card), /是否暂停 regenic：是/);
+  assert.equal(recordSurface(card).conversation_attributes.regenic_paused, "YES");
+  const cleared = await advanceDelivery({
+    orderId: "a",
+    order: order({ regenicPaused: false }),
+    project: project(),
+    store: emptyStore(),
+    cursor: first.cursor,
+    pageSize: 20,
+    now: "2026-11-06T13:00:00.000Z",
+  });
+  const revised = cleared.records.find((record) => record.operation === "revise" && record.external_id.endsWith(":context"));
+  assert.match(recordText(revised), /是否暂停 regenic：否/);
+  assert.equal(recordSurface(revised).conversation_attributes.regenic_paused, "NO");
 });
 
 test("clearing the waiting-for-person mark revises the order card", async () => {

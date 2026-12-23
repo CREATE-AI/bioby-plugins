@@ -59,6 +59,9 @@ export const deliveryLocaleTables = defineLocaleTables({
     "attribute.humanReview": "Waiting for a person",
     "humanReview.YES": "Yes",
     "humanReview.NO": "No",
+    "attribute.regenicPaused": "Regenic paused",
+    "regenicPaused.YES": "Yes",
+    "regenicPaused.NO": "No",
     "probe.loaded":
       "Private delivery connector is loaded. The Regenic process must be able to reach CRM MongoDB.",
   },
@@ -118,6 +121,9 @@ export const deliveryLocaleTables = defineLocaleTables({
     "attribute.humanReview": "待人工",
     "humanReview.YES": "是",
     "humanReview.NO": "否",
+    "attribute.regenicPaused": "是否暂停 regenic",
+    "regenicPaused.YES": "是",
+    "regenicPaused.NO": "否",
     "probe.loaded": "交付订单连接器已加载。跑它的这台 Regenic 必须能连上 CRM 的 MongoDB。",
   },
 });

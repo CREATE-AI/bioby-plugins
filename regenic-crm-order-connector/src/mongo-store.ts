@@ -935,6 +935,7 @@ function mapOrder(row: Document): OrderDoc {
     reviewHint: stringOf(row.deliveryHumanReviewHint),
     reviewHandler: stringOf(row.deliveryHumanReviewHandler),
     reviewAt: iso(row.deliveryHumanReviewNeededAt),
+    regenicPaused: row.regenicPaused === true,
     collections: mapCollections(row),
     follows: follows.map((item) => {
       const follow = asRecord(item) ?? {};
