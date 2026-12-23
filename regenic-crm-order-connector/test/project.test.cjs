@@ -104,11 +104,15 @@ test("project driver only owns project conversations", () => {
   const fields = crmProjectSyncDriver.subjectCatalog().conversation_fields;
   assert.deepEqual(
     fields.map((field) => [field.key, field.type ?? "text"]),
-    [["project_name", "text"], ["project_level", "enum"], ["response_level", "text"], ["project_status", "enum"]],
+    [["project_name", "text"], ["project_level", "enum"], ["response_level", "text"], ["project_status", "enum"], ["require_sample", "enum"]],
   );
   assert.deepEqual(
     fields.find((field) => field.key === "project_status").options.map((option) => option.value),
     ["DRAFT", "IN_PROGRESS", "PAUSED", "ENDED"],
+  );
+  assert.deepEqual(
+    fields.find((field) => field.key === "require_sample").options.map((option) => option.value),
+    ["YES", "NO"],
   );
 });
 
@@ -125,9 +129,11 @@ test("a new project writes info, status and its in-delivery orders, not project 
     project_level: "MEDIUM",
     response_level: "极高响应、高响应",
     project_status: "IN_PROGRESS",
+    require_sample: "NO",
   });
   assert.match(context, /项目：春季/);
   assert.match(context, /项目 ID：p1/);
+  assert.match(context, /是否寄样：否/);
   assert.match(context, /平台：Instagram、TikTok/);
   assert.match(context, /总预算：1000 USD/);
   assert.match(context, /对接群：飞书 · 春季客户群/);
@@ -218,6 +224,24 @@ test("a project card already in the conversation is rewritten once with its fiel
     now: "2026-11-07T01:00:00.000Z",
   });
   assert.equal(quiet.records.length, 0);
+});
+
+test("turning sample shipping on appends the updated project info", async () => {
+  const store = projectStore({ orders: [orderRow("a")] });
+  const first = await runUntilLive(projectInfo(), store);
+  const next = await advanceProject({
+    projectId: "p1",
+    project: projectInfo({ requireSample: true, updatedTime: "2026-11-08T00:00:00.000Z" }),
+    store,
+    cursor: first.cursor,
+    pageSize: 20,
+    now: "2026-11-08T00:00:00.000Z",
+  });
+  const updated = next.records.find((record) => record.external_id.includes(":context-"));
+  assert.match(recordText(updated), /项目信息有更新[\s\S]*是否寄样：是/);
+  const card = next.records.find((record) => record.external_id === "p1:context");
+  assert.equal(card.operation, "revise");
+  assert.equal(recordSurface(card).conversation_attributes.require_sample, "YES");
 });
 
 test("changing only the response level rewrites the project card", async () => {
@@ -366,7 +390,37 @@ test("order context points to its project conversation", async () => {
   });
   const context = advanced.records.find((record) => record.external_id === "a:context");
   assert.match(recordText(context), /项目 ID：p1\n项目会话：crm-project:p1/);
+  assert.doesNotMatch(recordText(context), /是否寄样/);
   assert.equal(recordSurface(context).conversation_label, "交付订单-小明");
+});
+
+test("order context writes whether the project requires a sample", async () => {
+  const advanced = await advanceDelivery({
+    orderId: "a",
+    order: {
+      id: "a",
+      projectId: "p1",
+      nickname: "小明",
+      status: "FOLLOWING",
+      inDeliveryView: true,
+      createdTime: "2026-11-01T00:00:00.000Z",
+      updatedTime: "2026-11-06T09:00:00.000Z",
+      follows: [],
+    },
+    project: { id: "p1", name: "春季", requireSample: true },
+    store: {
+      async listMails() { return { items: [], full: false }; },
+      async listLogs() { return { items: [], full: false }; },
+      async listDecisions() { return { items: [], full: false }; },
+    },
+    cursor: emptyOrderCursor(),
+    pageSize: 20,
+    now: "2026-11-06T10:00:00.000Z",
+  });
+  const context = advanced.records.find((record) => record.external_id === "a:context");
+  assert.match(recordText(context), /是否寄样：是/);
+  assert.equal("require_sample" in (recordSurface(context).conversation_attributes ?? {}), false);
+  assert.equal("project_status" in (recordSurface(context).conversation_attributes ?? {}), false);
 });
 
 test("an order conversation written before the project link gets its context rewritten once", async () => {
@@ -397,7 +451,7 @@ test("an order conversation written before the project link gets its context rew
   const context = advanced.records.find((record) => record.external_id === "a:context");
   assert.equal(context.operation, "revise");
   assert.match(recordText(context), /项目会话：crm-project:p1/);
-  assert.equal(advanced.cursor.face, 7);
+  assert.equal(advanced.cursor.face, 9);
 });
 
 test("order context includes script, draft and publish links", async () => {

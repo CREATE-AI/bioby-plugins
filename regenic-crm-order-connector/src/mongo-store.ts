@@ -991,6 +991,8 @@ function mapProject(row: Document): ProjectDoc {
     brandProjectInfo: stringOf(row.brandProjectInfo),
     brandProjectInfoEnglish: stringOf(row.brandProjectInfoEnglish),
     demands: stringOf(row.demands),
+    requireSample: row.requireSample === true,
+    status: stringOf(row.status),
     updatedTime: iso(row.updatedTime) ?? iso(row.demandsUpdatedTime),
   };
 }

@@ -41,6 +41,7 @@ export const projectLocaleTables = defineLocaleTables({
     "attribute.projectLevel": "Project level",
     "attribute.responseLevel": "Response level",
     "attribute.projectStatus": "Project status",
+    "attribute.requireSample": "Sample shipping",
     "projectLevel.LARGE": "Large",
     "projectLevel.MEDIUM": "Medium",
     "projectLevel.SMALL": "Small",
@@ -48,6 +49,8 @@ export const projectLocaleTables = defineLocaleTables({
     "projectStatus.IN_PROGRESS": "In progress",
     "projectStatus.PAUSED": "Paused",
     "projectStatus.ENDED": "Ended",
+    "requireSample.YES": "Yes",
+    "requireSample.NO": "No",
     "probe.loaded":
       "Private project connector is loaded. The Regenic process must be able to reach CRM MongoDB.",
   },
@@ -90,6 +93,7 @@ export const projectLocaleTables = defineLocaleTables({
     "attribute.projectLevel": "项目等级",
     "attribute.responseLevel": "响应级别",
     "attribute.projectStatus": "项目状态",
+    "attribute.requireSample": "是否寄样",
     "projectLevel.LARGE": "大",
     "projectLevel.MEDIUM": "中",
     "projectLevel.SMALL": "小",
@@ -97,6 +101,8 @@ export const projectLocaleTables = defineLocaleTables({
     "projectStatus.IN_PROGRESS": "进行中",
     "projectStatus.PAUSED": "暂停",
     "projectStatus.ENDED": "结束",
+    "requireSample.YES": "是",
+    "requireSample.NO": "否",
     "probe.loaded": "项目连接器已加载。跑它的这台 Regenic 必须能连上 CRM 的 MongoDB。",
   },
 });

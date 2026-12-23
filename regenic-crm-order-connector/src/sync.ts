@@ -10,6 +10,7 @@ import {
   isAutoNote,
   logChangesStatus,
   mailBelongs,
+  requireSampleLabel,
   type CollectionDoc,
   type DecisionDoc,
   type DeliveryStore,
@@ -819,7 +820,8 @@ function upgradeContextCard(
   records: IngestRecord[],
 ): void {
   // 第 5 版只收过订单卡片，字段是后来加的。第 6 版的状态写的是中文名，第 7 版改成编码。
-  // 停在 5 或 6 的订单再写一次，已经结束、不再变化的订单也会换成编码。
+  // 第 8 版曾把项目状态和是否寄样写进订单会话。第 9 版拿掉这两项，改成待人工。
+  // 停在旧版的订单再写一次，已经结束、不再变化的订单也会换过来。
   if ((cursor.face ?? 0) === 5 || cursor.face === 6) {
     const rewrite = contextRewrite(order, project, cursor).map((step) => (
       step.attributes && Object.keys(step.attributes).length > 0 ? { ...step, force: true } : step
@@ -828,19 +830,24 @@ function upgradeContextCard(
       emit(order, conversationLabel(order, project), cursor, records, rewrite);
       cursor.projectFp = shortHash(JSON.stringify(contextFingerprint(order, project)));
     }
-    cursor.face = 7;
+    cursor.face = 9;
     return;
   }
-  if ((cursor.face ?? 0) >= 7) {
+  if ((cursor.face ?? 0) >= 9) {
     return;
   }
   const steps = collapseExtraContext(order, project, cursor);
+  if ((cursor.face ?? 0) >= 7) {
+    steps.push(...contextRewrite(order, project, cursor).map((step) => (
+      step.attributes && Object.keys(step.attributes).length > 0 ? { ...step, force: true } : step
+    )));
+  }
   if (steps.length > 0) {
     emit(order, conversationLabel(order, project), cursor, records, steps);
     cursor.projectFp = shortHash(JSON.stringify(contextFingerprint(order, project)));
   }
-  // 这一版已经带状态编码和会话字段。新游标直接记到第 7 版，避免下一轮把同一张卡片再写一遍。
-  cursor.face = 7;
+  // 这一版已经带待人工。新游标直接记到第 9 版，避免下一轮把同一张卡片再写一遍。
+  cursor.face = 9;
 }
 
 function collapseExtraContext(
@@ -1023,6 +1030,7 @@ function orderFace(order: OrderDoc): Record<string, string> | undefined {
   if (order.bloggerLink?.trim()) face.creator_url = order.bloggerLink.trim();
   const selected = collectionDay(order.selectedTime);
   if (selected) face.selected_on = selected;
+  face.human_review = order.reviewNeeded === true ? "YES" : "NO";
   return Object.keys(face).length > 0 ? face : undefined;
 }
 
@@ -1445,6 +1453,7 @@ function contextText(order: OrderDoc, project: ProjectDoc | null): string {
     `达人报价：${order.influencerQuote ?? ""}`,
     `结算方式：${settlementLabel(order.settlementMethod)}`,
     `交付状态：${statusLabel(order.status)}`,
+    `待人工：${order.reviewNeeded === true ? "是" : "否"}`,
   ];
   if (showsAwaitingCustomerFeedback(order.status, order.awaitingCustomerFeedback)) {
     lines.push(`待客户反馈：${awaitingFeedbackNote(order)}`);
@@ -1480,6 +1489,7 @@ function contextText(order: OrderDoc, project: ProjectDoc | null): string {
   }
   if (project) {
     lines.push(
+      `是否寄样：${requireSampleLabel(project.requireSample)}`,
       `brief：${project.briefText ?? ""}`,
       `brief 链接：${project.briefUrl ?? ""}`,
       `产品信息：${project.brandProjectInfo ?? ""}`,
@@ -1599,6 +1609,7 @@ function projectFingerprint(project: ProjectDoc | null): unknown {
     brandProjectInfo: project.brandProjectInfo ?? "",
     brandProjectInfoEnglish: project.brandProjectInfoEnglish ?? "",
     demands: project.demands ?? "",
+    requireSample: project.requireSample === true,
   };
 }
 

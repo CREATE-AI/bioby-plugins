@@ -109,7 +109,21 @@ export interface ProjectDoc {
   brandProjectInfo?: string;
   brandProjectInfoEnglish?: string;
   demands?: string;
+  /** projects.requireSample。只有 true 才要给达人寄样。 */
+  requireSample?: boolean;
+  /** 项目状态。DRAFT / IN_PROGRESS / PAUSED / ENDED。 */
+  status?: string;
   updatedTime?: string;
+}
+
+/** CRM 项目页上的「是否寄样」。空和 false 都写成否。 */
+export function requireSampleLabel(value: boolean | undefined): string {
+  return value === true ? "是" : "否";
+}
+
+/** 会话属性里的是否寄样。打开是 YES，否则是 NO。 */
+export function requireSampleCode(value: boolean | undefined): "YES" | "NO" {
+  return value === true ? "YES" : "NO";
 }
 
 export interface MailDoc {

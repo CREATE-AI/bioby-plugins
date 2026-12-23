@@ -5,7 +5,7 @@ import {
   taggedThreadName,
   threadId as orderThreadId,
 } from "./locators";
-import type { ProjectInfoDoc, ProjectOrderRow, ProjectStore } from "./model";
+import { requireSampleCode, requireSampleLabel, type ProjectInfoDoc, type ProjectOrderRow, type ProjectStore } from "./model";
 import { stepRecord, type StepDraft } from "./records";
 import { statusLabel } from "./status";
 import { compactTime, shortHash, stepToken, withOffsets } from "./time";
@@ -250,6 +250,7 @@ export function projectInfoText(project: ProjectInfoDoc): string {
   };
   add("项目", project.name);
   add("项目 ID", project.id);
+  add("是否寄样", requireSampleLabel(project.requireSample));
   add("项目等级", levelLabel(project.level));
   add("平台", joined(project.platforms));
   add("目标国家", joined(project.targetCountries));
@@ -370,7 +371,7 @@ export function projectLabel(project: { id: string; name?: string }): string {
   return taggedThreadName("项目", project.name?.trim() || project.id);
 }
 
-/** 项目会话上的四项。没有值的项不放进去。 */
+/** 项目会话上的属性。没有值的项不放进去。项目状态和是否寄样总是写上。 */
 export function projectFace(project: ProjectInfoDoc): Record<string, string> | undefined {
   const face: Record<string, string> = {};
   const name = project.name?.trim();
@@ -380,6 +381,7 @@ export function projectFace(project: ProjectInfoDoc): Record<string, string> | u
   const response = responseLevelLabel(project.responseLevels);
   if (response) face.response_level = response;
   face.project_status = project.status?.trim() || "IN_PROGRESS";
+  face.require_sample = requireSampleCode(project.requireSample);
   return face;
 }
 

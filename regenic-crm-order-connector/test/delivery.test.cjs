@@ -729,6 +729,11 @@ test("delivery threads do not match the AI review source", () => {
     true,
   );
   assert.equal(crmDeliverySyncDriver.resolveStreams().constructor.name, "Promise");
+  const fields = crmDeliverySyncDriver.subjectCatalog().conversation_fields;
+  assert.deepEqual(
+    fields.map((field) => field.key),
+    ["delivery_status", "collection_status", "creator_name", "creator_url", "selected_on", "human_review"],
+  );
 });
 
 test("directory waits until the id scan finishes and the end step is written", async () => {
@@ -1954,7 +1959,7 @@ test("stored system steps are rewritten with a readable speaker", async () => {
   const ops = page.records.find((record) => record.external_id.endsWith("-ops"));
   assert.equal(ops.operation, "revise");
   assert.equal(recordSpeaker(ops), "给运营");
-  assert.equal(page.cursor.face, 7);
+  assert.equal(page.cursor.face, 9);
 });
 
 test("an order card with status names is rewritten once with status codes", async () => {
@@ -1976,7 +1981,10 @@ test("an order card with status names is rewritten once with status codes", asyn
   assert.equal(context.operation, "revise");
   assert.equal(recordSurface(context).conversation_attributes.delivery_status, "FOLLOWING");
   assert.equal(recordSurface(context).conversation_attributes.selected_on, "2026-11-01");
-  assert.equal(page.cursor.face, 7);
+  assert.equal(recordSurface(context).conversation_attributes.human_review, "NO");
+  assert.equal("project_status" in recordSurface(context).conversation_attributes, false);
+  assert.equal("require_sample" in recordSurface(context).conversation_attributes, false);
+  assert.equal(page.cursor.face, 9);
   const again = await advanceDelivery({
     orderId: "a",
     order: order({ status: "FOLLOWING", selectedTime: "2026-11-01T08:00:00.000Z" }),
@@ -1987,6 +1995,50 @@ test("an order card with status names is rewritten once with status codes", asyn
     now: "2026-11-07T04:00:00.000Z",
   });
   assert.equal(again.records.some((record) => record.external_id.endsWith(":context")), false);
+});
+
+test("an already synced order card picks up the waiting-for-person mark", async () => {
+  const cursor = emptyOrderCursor();
+  cursor.stage = "live";
+  cursor.face = 8;
+  cursor.status = "FOLLOWING";
+  cursor.fp.context = "old";
+  cursor.projectFp = "old";
+  const page = await advanceDelivery({
+    orderId: "a",
+    order: order({ status: "FOLLOWING", reviewNeeded: true }),
+    project: project({ status: "PAUSED", requireSample: true }),
+    store: emptyStore(),
+    cursor,
+    pageSize: 20,
+    now: "2026-11-07T03:00:00.000Z",
+  });
+  const context = page.records.find((record) => record.external_id.endsWith(":context"));
+  assert.equal(context.operation, "revise");
+  assert.match(recordText(context), /待人工：是/);
+  assert.equal(recordSurface(context).conversation_attributes.human_review, "YES");
+  assert.equal("project_status" in recordSurface(context).conversation_attributes, false);
+  assert.equal("require_sample" in recordSurface(context).conversation_attributes, false);
+  assert.equal(page.cursor.face, 9);
+});
+
+test("clearing the waiting-for-person mark revises the order card", async () => {
+  const first = await runUntilLive(order({ reviewNeeded: true, reviewAt: "2026-11-06T09:30:00.000Z" }), project());
+  const card = first.records.find((record) => record.external_id.endsWith(":context"));
+  assert.match(recordText(card), /待人工：是/);
+  assert.equal(recordSurface(card).conversation_attributes.human_review, "YES");
+  const cleared = await advanceDelivery({
+    orderId: "a",
+    order: order({ reviewNeeded: false }),
+    project: project(),
+    store: emptyStore(),
+    cursor: first.cursor,
+    pageSize: 20,
+    now: "2026-11-06T13:00:00.000Z",
+  });
+  const revised = cleared.records.find((record) => record.operation === "revise" && record.external_id.endsWith(":context"));
+  assert.match(recordText(revised), /待人工：否/);
+  assert.equal(recordSurface(revised).conversation_attributes.human_review, "NO");
 });
 
 test("a status stored as its Chinese name is written as its code", () => {
@@ -2276,6 +2328,34 @@ test("a changed project brief revises the one order context card", async () => {
   assert.ok(revised);
   assert.match(recordText(revised), /brief：新 brief/);
   assert.equal(second.records.some((record) => record.external_id.includes(":context-")), false);
+});
+
+test("whether the project requires a sample is written on the order card and revised when it changes", async () => {
+  const first = await runUntilLive(order(), project({ requireSample: false }));
+  const card = first.records.find((record) => record.external_id.endsWith(":context"));
+  assert.match(recordText(card), /是否寄样：否/);
+  const quiet = await advanceDelivery({
+    orderId: "a",
+    order: order(),
+    project: project({ requireSample: false }),
+    store: emptyStore(),
+    cursor: first.cursor,
+    pageSize: 20,
+    now: "2026-11-06T12:00:00.000Z",
+  });
+  assert.equal(quiet.records.some((record) => record.external_id.endsWith(":context")), false);
+  const changed = await advanceDelivery({
+    orderId: "a",
+    order: order(),
+    project: project({ requireSample: true, updatedTime: "2026-11-06T13:00:00.000Z" }),
+    store: emptyStore(),
+    cursor: quiet.cursor,
+    pageSize: 20,
+    now: "2026-11-06T13:00:00.000Z",
+  });
+  const revised = changed.records.find((record) => record.operation === "revise" && record.external_id.endsWith(":context"));
+  assert.match(recordText(revised), /是否寄样：是/);
+  assert.equal("require_sample" in recordSurface(revised).conversation_attributes, false);
 });
 
 test("an extra order context card is removed and folded back into the original", async () => {

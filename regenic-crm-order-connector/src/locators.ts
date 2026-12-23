@@ -5,6 +5,7 @@ import { DELIVERY_STATUS_CODES, statusCopyKey } from "./status";
 export const COLLECTION_STATUS_CODES = ["COLLECTING", "COLLECTED"] as const;
 export const PROJECT_LEVEL_CODES = ["LARGE", "MEDIUM", "SMALL"] as const;
 export const PROJECT_STATUS_CODES = ["DRAFT", "IN_PROGRESS", "PAUSED", "ENDED"] as const;
+export const REQUIRE_SAMPLE_CODES = ["YES", "NO"] as const;
 
 export const SOURCE = "crm-delivery";
 export const CONNECTOR_TYPE = "crm-delivery-sync";
@@ -63,6 +64,15 @@ export function subjectCatalog(): SubjectCatalog {
       { key: "creator_name", label: "attribute.creatorName" },
       { key: "creator_url", label: "attribute.creatorUrl" },
       { key: "selected_on", label: "attribute.selectedOn", type: "date" },
+      {
+        key: "human_review",
+        label: "attribute.humanReview",
+        type: "enum",
+        options: [
+          { value: "YES", label: "humanReview.YES" },
+          { value: "NO", label: "humanReview.NO" },
+        ],
+      },
     ],
   } as SubjectCatalog;
 }
@@ -114,6 +124,12 @@ export function projectSubjectCatalog(): SubjectCatalog {
         label: "attribute.projectStatus",
         type: "enum",
         options: PROJECT_STATUS_CODES.map((code) => ({ value: code, label: `projectStatus.${code}` })),
+      },
+      {
+        key: "require_sample",
+        label: "attribute.requireSample",
+        type: "enum",
+        options: REQUIRE_SAMPLE_CODES.map((code) => ({ value: code, label: `requireSample.${code}` })),
       },
     ],
   } as SubjectCatalog;
