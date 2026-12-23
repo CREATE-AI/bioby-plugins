@@ -80,6 +80,11 @@ export function subjectCatalog(): SubjectCatalog {
         type: "enum",
         options: REGENIC_PAUSED_CODES.map((code) => ({ value: code, label: `regenicPaused.${code}` })),
       },
+      {
+        key: "delivery_human_review_cleared_at",
+        label: "attribute.humanReviewClearedAt",
+        type: "datetime",
+      },
     ],
   } as SubjectCatalog;
 }

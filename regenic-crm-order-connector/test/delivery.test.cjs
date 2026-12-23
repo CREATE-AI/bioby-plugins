@@ -732,7 +732,7 @@ test("delivery threads do not match the AI review source", () => {
   const fields = crmDeliverySyncDriver.subjectCatalog().conversation_fields;
   assert.deepEqual(
     fields.map((field) => field.key),
-    ["delivery_status", "collection_status", "creator_name", "creator_url", "selected_on", "human_review", "regenic_paused"],
+    ["delivery_status", "collection_status", "creator_name", "creator_url", "selected_on", "human_review", "regenic_paused", "delivery_human_review_cleared_at"],
   );
 });
 
@@ -1959,7 +1959,7 @@ test("stored system steps are rewritten with a readable speaker", async () => {
   const ops = page.records.find((record) => record.external_id.endsWith("-ops"));
   assert.equal(ops.operation, "revise");
   assert.equal(recordSpeaker(ops), "给运营");
-  assert.equal(page.cursor.face, 10);
+  assert.equal(page.cursor.face, 11);
 });
 
 test("an order card with status names is rewritten once with status codes", async () => {
@@ -1986,7 +1986,7 @@ test("an order card with status names is rewritten once with status codes", asyn
   assert.match(recordText(context), /是否暂停 regenic：否/);
   assert.equal("project_status" in recordSurface(context).conversation_attributes, false);
   assert.equal("require_sample" in recordSurface(context).conversation_attributes, false);
-  assert.equal(page.cursor.face, 10);
+  assert.equal(page.cursor.face, 11);
   const again = await advanceDelivery({
     orderId: "a",
     order: order({ status: "FOLLOWING", selectedTime: "2026-11-01T08:00:00.000Z" }),
@@ -2021,7 +2021,7 @@ test("an already synced order card picks up the waiting-for-person mark", async 
   assert.equal(recordSurface(context).conversation_attributes.human_review, "YES");
   assert.equal("project_status" in recordSurface(context).conversation_attributes, false);
   assert.equal("require_sample" in recordSurface(context).conversation_attributes, false);
-  assert.equal(page.cursor.face, 10);
+  assert.equal(page.cursor.face, 11);
 });
 
 test("an already synced order card picks up the regenic pause mark", async () => {
@@ -2044,7 +2044,51 @@ test("an already synced order card picks up the regenic pause mark", async () =>
   assert.equal(context.operation, "revise");
   assert.match(recordText(context), /是否暂停 regenic：是/);
   assert.equal(recordSurface(context).conversation_attributes.regenic_paused, "YES");
-  assert.equal(page.cursor.face, 10);
+  assert.equal(page.cursor.face, 11);
+});
+
+test("an already synced order card picks up the human-review clear time", async () => {
+  const cursor = emptyOrderCursor();
+  cursor.stage = "live";
+  cursor.face = 10;
+  cursor.status = "FOLLOWING";
+  cursor.fp.context = "old";
+  cursor.projectFp = "old";
+  const page = await advanceDelivery({
+    orderId: "a",
+    order: order({ status: "FOLLOWING", reviewClearedAt: "2026-11-06T10:15:30.000Z" }),
+    project: project(),
+    store: emptyStore(),
+    cursor,
+    pageSize: 20,
+    now: "2026-11-07T03:00:00.000Z",
+  });
+  const context = page.records.find((record) => record.external_id.endsWith(":context"));
+  assert.equal(context.operation, "revise");
+  assert.match(recordText(context), /待人工清标时间：2026-11-06 10:15:30/);
+  assert.equal(recordSurface(context).conversation_attributes.delivery_human_review_cleared_at, "2026-11-06T10:15:30.000Z");
+  assert.equal(page.cursor.face, 11);
+});
+
+test("clearing the waiting-for-person mark writes the clear time on the order card", async () => {
+  const first = await runUntilLive(order({ reviewNeeded: true, reviewAt: "2026-11-06T09:30:00.000Z" }), project());
+  const card = first.records.find((record) => record.external_id.endsWith(":context"));
+  assert.equal("delivery_human_review_cleared_at" in recordSurface(card).conversation_attributes, false);
+  assert.doesNotMatch(recordText(card), /待人工清标时间：/);
+  const cleared = await advanceDelivery({
+    orderId: "a",
+    order: order({ reviewNeeded: false, reviewClearedAt: "2026-11-06T12:00:00.000Z" }),
+    project: project(),
+    store: emptyStore(),
+    cursor: first.cursor,
+    pageSize: 20,
+    now: "2026-11-06T13:00:00.000Z",
+  });
+  const revised = cleared.records.find((record) => record.operation === "revise" && record.external_id.endsWith(":context"));
+  assert.match(recordText(revised), /待人工：否/);
+  assert.match(recordText(revised), /待人工清标时间：2026-11-06 12:00:00/);
+  assert.equal(recordSurface(revised).conversation_attributes.human_review, "NO");
+  assert.equal(recordSurface(revised).conversation_attributes.delivery_human_review_cleared_at, "2026-11-06T12:00:00.000Z");
 });
 
 test("clearing the regenic pause mark revises the order card", async () => {

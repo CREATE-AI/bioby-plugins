@@ -94,6 +94,8 @@ export interface OrderDoc {
   reviewHint?: string;
   reviewHandler?: string;
   reviewAt?: string;
+  /** project_fields.deliveryHumanReviewClearedAt。最近一次运营清掉待人工的时间。再打上待人工也不清掉。 */
+  reviewClearedAt?: string;
   /** project_fields.regenicPaused。只有 true 才是运营暂停了这张订单的回邮和巡检。 */
   regenicPaused?: boolean;
   follows: FollowDoc[];

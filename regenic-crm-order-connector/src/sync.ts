@@ -821,7 +821,7 @@ function upgradeContextCard(
 ): void {
   // 第 5 版只收过订单卡片，字段是后来加的。第 6 版的状态写的是中文名，第 7 版改成编码。
   // 第 8 版曾把项目状态和是否寄样写进订单会话。第 9 版拿掉这两项，改成待人工。
-  // 第 10 版加上是否暂停 regenic。
+  // 第 10 版加上是否暂停 regenic。第 11 版加上待人工清标时间。
   // 停在旧版的订单再写一次，已经结束、不再变化的订单也会换过来。
   if ((cursor.face ?? 0) === 5 || cursor.face === 6) {
     const rewrite = contextRewrite(order, project, cursor).map((step) => (
@@ -831,10 +831,10 @@ function upgradeContextCard(
       emit(order, conversationLabel(order, project), cursor, records, rewrite);
       cursor.projectFp = shortHash(JSON.stringify(contextFingerprint(order, project)));
     }
-    cursor.face = 10;
+    cursor.face = 11;
     return;
   }
-  if ((cursor.face ?? 0) >= 10) {
+  if ((cursor.face ?? 0) >= 11) {
     return;
   }
   const steps = collapseExtraContext(order, project, cursor);
@@ -847,8 +847,8 @@ function upgradeContextCard(
     emit(order, conversationLabel(order, project), cursor, records, steps);
     cursor.projectFp = shortHash(JSON.stringify(contextFingerprint(order, project)));
   }
-  // 这一版已经带是否暂停 regenic。新游标直接记到第 10 版，避免下一轮把同一张卡片再写一遍。
-  cursor.face = 10;
+  // 这一版已经带待人工清标时间。新游标直接记到第 11 版，避免下一轮把同一张卡片再写一遍。
+  cursor.face = 11;
 }
 
 function collapseExtraContext(
@@ -1021,6 +1021,29 @@ function collectionDay(value: string | undefined): string {
   return matched?.[1] ?? "";
 }
 
+/** 会话属性里的时刻。只要 UTC、以 Z 结尾的 ISO 时间。 */
+function attributeInstant(value: string | undefined): string | undefined {
+  const raw = value?.trim() ?? "";
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(raw)) {
+    return undefined;
+  }
+  return raw;
+}
+
+/** 订单卡片上的清标时间。数字和库里的墙上时钟一致，不另换时区。 */
+function clearedClock(value: string | undefined): string {
+  const instant = attributeInstant(value);
+  if (!instant) {
+    return "";
+  }
+  const parsed = new Date(instant);
+  if (Number.isNaN(parsed.getTime())) {
+    return "";
+  }
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${parsed.getUTCFullYear()}-${pad(parsed.getUTCMonth() + 1)}-${pad(parsed.getUTCDate())} ${pad(parsed.getUTCHours())}:${pad(parsed.getUTCMinutes())}:${pad(parsed.getUTCSeconds())}`;
+}
+
 function orderFace(order: OrderDoc): Record<string, string> | undefined {
   const face: Record<string, string> = {};
   const status = statusCode(order.status);
@@ -1033,6 +1056,8 @@ function orderFace(order: OrderDoc): Record<string, string> | undefined {
   if (selected) face.selected_on = selected;
   face.human_review = order.reviewNeeded === true ? "YES" : "NO";
   face.regenic_paused = order.regenicPaused === true ? "YES" : "NO";
+  const cleared = attributeInstant(order.reviewClearedAt);
+  if (cleared) face.delivery_human_review_cleared_at = cleared;
   return Object.keys(face).length > 0 ? face : undefined;
 }
 
@@ -1458,6 +1483,10 @@ function contextText(order: OrderDoc, project: ProjectDoc | null): string {
     `待人工：${order.reviewNeeded === true ? "是" : "否"}`,
     `是否暂停 regenic：${order.regenicPaused === true ? "是" : "否"}`,
   ];
+  const cleared = clearedClock(order.reviewClearedAt);
+  if (cleared) {
+    lines.push(`待人工清标时间：${cleared}`);
+  }
   if (showsAwaitingCustomerFeedback(order.status, order.awaitingCustomerFeedback)) {
     lines.push(`待客户反馈：${awaitingFeedbackNote(order)}`);
   }
