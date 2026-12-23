@@ -178,6 +178,7 @@ test("later polls add a status message and update order lines, not project logs"
   assert.equal("conversation_attributes" in recordSurface(find("context-")), false);
   const card = steps.find(([key]) => key === "context")?.[1];
   assert.equal(card.operation, "revise");
+  assert.equal(card.occurred_at, first.records.find((record) => record.external_id === "p1:context").occurred_at);
   assert.equal(recordSurface(card).conversation_attributes.project_status, "PAUSED");
   assert.equal(recordText(find("status-")), "项目状态：进行中 → 暂停");
   assert.equal(next.records.some((record) => record.external_id.includes(":log-")), false);
@@ -213,6 +214,7 @@ test("a project card already in the conversation is rewritten once with its fiel
   });
   const context = filled.records.find((record) => record.external_id === "p1:context");
   assert.equal(context.operation, "revise");
+  assert.equal(context.occurred_at, first.records.find((record) => record.external_id === "p1:context").occurred_at);
   assert.equal(recordSurface(context).conversation_attributes.project_name, "春季");
   assert.equal(filled.records.some((record) => record.external_id.includes(":context-")), false);
   const quiet = await advanceProject({
@@ -241,6 +243,7 @@ test("turning sample shipping on appends the updated project info", async () => 
   assert.match(recordText(updated), /项目信息有更新[\s\S]*是否寄样：是/);
   const card = next.records.find((record) => record.external_id === "p1:context");
   assert.equal(card.operation, "revise");
+  assert.equal(card.occurred_at, first.records.find((record) => record.external_id === "p1:context").occurred_at);
   assert.equal(recordSurface(card).conversation_attributes.require_sample, "YES");
 });
 
@@ -257,6 +260,7 @@ test("changing only the response level rewrites the project card", async () => {
   });
   const context = next.records.find((record) => record.external_id === "p1:context");
   assert.equal(context.operation, "revise");
+  assert.equal(context.occurred_at, first.records.find((record) => record.external_id === "p1:context").occurred_at);
   assert.equal(recordSurface(context).conversation_attributes.response_level, "低响应");
   assert.equal(next.records.some((record) => record.external_id.includes(":context-")), false);
 });

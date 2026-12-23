@@ -210,7 +210,8 @@ function infoSteps(project: ProjectInfoDoc, cursor: ProjectCursor, now: string):
   if (faceChanged) {
     steps.push({
       suffix: "context",
-      at: project.updatedTime || created,
+      // 改写仍用第一次写入的时间。换成更新时间，项目信息会从会话开头挪走。
+      at: created,
       kind: "context",
       actor: "assistant",
       speaker: "项目",
