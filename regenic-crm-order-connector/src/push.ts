@@ -382,7 +382,7 @@ export function startDeliveryPush(input: {
     rememberedIds: input.rememberedIds,
     pushOne: async (row, signal) => {
       let status = row.status;
-      await pushPages({
+      const wrote = await pushPages({
         installation: input.installation,
         signal,
         source: SOURCE,
@@ -406,6 +406,7 @@ export function startDeliveryPush(input: {
         },
       });
       await settleEndedThread(input.installation.id, row.id, status);
+      return wrote;
     },
   });
 }
@@ -429,7 +430,7 @@ export function startProjectPush(input: {
     list: async () => (await input.listHeads()).map((row) => ({ id: row.id })),
     pushOne: async (row, signal) => {
       const key = `${input.installation.id}:project:${row.id}`;
-      await pushPages({
+      return pushPages({
         installation: input.installation,
         signal,
         source: PROJECT_SOURCE,
@@ -481,7 +482,8 @@ function startLoop(input: {
   skipGone?: (orderId: string) => Promise<GoneAction>;
   /** 目录里已经导入、但推送名单里暂时没有的订单。按订单 id 补回来继续写。 */
   rememberedIds?: () => readonly string[];
-  pushOne: (row: { id: string; status?: string }, signal: AbortSignal) => Promise<void>;
+  /** 真正写入过会话时返回 true。没有新记录的检查返回 false，不打断连续失败计数。 */
+  pushOne: (row: { id: string; status?: string }, signal: AbortSignal) => Promise<boolean>;
 }): void {
   if (runs.has(input.installation.id)) {
     return;
@@ -542,8 +544,9 @@ function startLoop(input: {
                   kept.add(row.id);
                 }
               }
-              await input.pushOne(row, abort.signal);
-              failStreak = 0;
+              if (await input.pushOne(row, abort.signal)) {
+                failStreak = 0;
+              }
             } catch (error) {
               if (!current.has(row.id)) {
                 kept.add(row.id);
@@ -598,8 +601,9 @@ async function pushPages<T>(input: {
   cursorKey: string;
   parse: (raw: string | undefined) => T;
   advance: (cursor: T) => Promise<{ records: IngestRecord[]; cursor: T; hasMore: boolean; wroteEnd?: boolean }>;
-}): Promise<void> {
+}): Promise<boolean> {
   let raw = selectStoredCursor(input.cursorKey, undefined);
+  let wrote = false;
   while (!input.signal.aborted) {
     const advanced = await input.advance(input.parse(raw));
     if (advanced.records.length > 0) {
@@ -607,6 +611,7 @@ async function pushPages<T>(input: {
       if (!posted) {
         throw new ChannelDriverError("sync_failed", "推送没有写完");
       }
+      wrote = true;
       rememberPushedIds(input.source, [input.pushedId]);
     }
     const next = JSON.stringify(advanced.cursor);
@@ -616,9 +621,10 @@ async function pushPages<T>(input: {
     }
     raw = next;
     if (!advanced.hasMore) {
-      return;
+      return wrote;
     }
   }
+  return wrote;
 }
 
 export async function submitPushBatch(

@@ -47,7 +47,7 @@ const { compactTime } = require("../dist/time");
 const { SOURCE, mongoPoolSize } = require("../dist/locators");
 const { brandIdsOf, brandQueryIds, narrowProjectIds, orderMatchesScope, pageChoices, projectIdsOf, projectQueryIds } = require("../dist/brands");
 const { allBrandOrderClause, orderScopeClause } = require("../dist/mongo-store");
-const { clearPushArmed, forgetPushHost, isPushRunning, markPushArmed, pushArmed, pushBatchAdvances, pushRequestAccepted, pushToken, readPushProgress, rememberPushHost, rememberPushedIds, resetPushState, runPushQueues, setPushStateDir, splitPushLanes, startDeliveryPush, stopPush, submitPushBatch } = require("../dist/push");
+const { clearPushArmed, forgetPushHost, isPushRunning, kickPush, markPushArmed, pushArmed, pushBatchAdvances, pushRequestAccepted, pushToken, readPushProgress, rememberPushHost, rememberPushedIds, resetPushState, runPushQueues, setPushStateDir, splitPushLanes, startDeliveryPush, stopPush, submitPushBatch } = require("../dist/push");
 const { rememberInstallation } = require("../dist/installation-snapshot");
 const { resumeArmedPush } = require("../dist/push-resume");
 
@@ -3589,6 +3589,100 @@ test("eight failed writes stop the rest of the round", async () => {
     await new Promise((resolve) => setTimeout(resolve, 250));
     assert.equal(read.length, 8);
     assert.deepEqual(read, heads.slice(0, 8).map((row) => row.id));
+  } finally {
+    stopPush(id);
+    forgetPushHost(id);
+    setThreadFoldClient();
+    resetDeliveryCursorMemory();
+    setDeliveryCursorDir(join(homedir(), ".regenic", "crm-delivery-cursors"));
+    setPushStateDir();
+    resetPushState();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("empty successful checks do not reset the write-failure streak", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "crm-push-streak-"));
+  setPushStateDir(dir);
+  setDeliveryCursorDir(dir);
+  resetDeliveryCursorMemory();
+  resetPushState();
+  const id = `push-streak-${process.pid}`;
+  const heads = [];
+  const orders = new Map();
+  for (let index = 0; index < 8; index += 1) {
+    heads.push({ id: `fail-${index}`, status: "FOLLOWING" });
+    heads.push({ id: `idle-${index}`, status: "FOLLOWING" });
+    orders.set(`fail-${index}`, order({ id: `fail-${index}`, nickname: `败${index}` }));
+    orders.set(`idle-${index}`, order({ id: `idle-${index}`, nickname: `闲${index}` }));
+  }
+  const read = [];
+  let writesFail = false;
+  setThreadFoldClient({
+    async read() {
+      return { found: false, hidden: false, version: 0 };
+    },
+    async write() {
+      return "ok";
+    },
+  });
+  rememberPushHost(id, {
+    push: async (_installation, batch) => ({
+      installation_id: id,
+      stream_key: batch.stream_key,
+      batch_id: batch.batch_id,
+      accepted_count: writesFail ? 0 : batch.events.length,
+      duplicate_count: 0,
+      quarantined_count: 0,
+      retryable_count: writesFail ? batch.events.length : 0,
+      records: [],
+    }),
+  });
+  startDeliveryPush({
+    installation: {
+      id,
+      org_id: "local-owner",
+      connector_type: "crm-delivery-sync",
+      status: "enabled",
+      config: {},
+      created_at: "2026-11-20T00:00:00.000Z",
+      updated_at: "v1",
+    },
+    intervalMs: 60_000,
+    concurrency: 1,
+    pageSize: 100,
+    listHeads: async () => heads,
+    readOrder: async (orderId) => {
+      if (writesFail) {
+        read.push(orderId);
+      }
+      const current = orders.get(orderId);
+      const next = writesFail && orderId.startsWith("fail-")
+        ? { ...current, nickname: `${current.nickname}改`, updatedTime: "2026-11-06T10:00:00.000Z" }
+        : current;
+      return { order: next, project: null, store: emptyStore() };
+    },
+  });
+  try {
+    const synced = Date.now();
+    while (Date.now() - synced < 4000) {
+      const done = heads.every((row) => selectStoredCursor(deliveryCursorKey(id, row.id), undefined));
+      if (done) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    assert.equal(heads.every((row) => Boolean(selectStoredCursor(deliveryCursorKey(id, row.id), undefined))), true);
+    writesFail = true;
+    kickPush(id);
+    const started = Date.now();
+    while (!read.includes("fail-7") && Date.now() - started < 3000) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.equal(read.includes("fail-7"), true);
+    assert.equal(read.includes("idle-7"), false);
+    assert.equal(read.filter((orderId) => orderId.startsWith("fail-")).length, 8);
   } finally {
     stopPush(id);
     forgetPushHost(id);
