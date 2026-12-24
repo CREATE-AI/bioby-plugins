@@ -106,10 +106,18 @@ const OPEN = new Set<string>(OPEN_STATUSES);
 const CODE_BY_LABEL = new Map(Object.entries(LABELS).map(([code, label]) => [label, code]));
 
 /**
- * CRM 只在这两个交付状态下回显「待客户反馈」。
- * 标记本身可以打在待跟进、跟进中、谈判中、砍价中，离开这些状态会清掉。
+ * CRM 在这些交付状态下回显「待客户反馈」。
+ * 待跟进可以标记，列表里不挂徽章。离开能标的状态时 CRM 会清掉标记。
  */
-const AWAITING_FEEDBACK_STATUSES = new Set(["FOLLOWING", "BARGAINING"]);
+const AWAITING_FEEDBACK_STATUSES = new Set([
+  "FOLLOWING",
+  "NEGOTIATING",
+  "BARGAINING",
+  "WAITING_SCRIPT",
+  "WAITING_DRAFT",
+  "PENDING_PUBLISH",
+  "ABNORMAL_HANDLING",
+]);
 
 export function statusLabel(status: string | undefined): string {
   if (!status) {
@@ -118,12 +126,13 @@ export function statusLabel(status: string | undefined): string {
   return LABELS[status] ?? status;
 }
 
-/** 跟进中或砍价中，并且订单上标了待客户反馈。和交付列表的徽章同一套条件。 */
+/** 交付列表会挂徽章，并且订单上标了待客户反馈。中文状态先换成编码再比。 */
 export function showsAwaitingCustomerFeedback(
   status: string | undefined,
   marked: boolean | undefined,
 ): boolean {
-  return marked === true && Boolean(status && AWAITING_FEEDBACK_STATUSES.has(status));
+  const code = statusCode(status);
+  return marked === true && Boolean(code && AWAITING_FEEDBACK_STATUSES.has(code));
 }
 
 /** 交付状态名。徽章会显示时，后面加上「（待客户反馈）」。 */

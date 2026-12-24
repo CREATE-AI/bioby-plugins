@@ -592,8 +592,8 @@ function tailSteps(
 }
 
 /**
- * 只跟标记本身走。跟进中、砍价中才把标记写出来。
- * 状态离开这两个值、标记还在时，不写「已取消」。真正清掉标记才写。
+ * 只跟标记本身走。交付列表会挂徽章的状态才把标记写出来。
+ * 状态离开徽章范围、标记还在时，不写「已取消」。真正清掉标记才写。
  */
 function awaitingFeedbackSteps(order: OrderDoc, cursor: OrderCursor, now: string): StepDraft[] {
   const flagged = order.awaitingCustomerFeedback === true;
@@ -654,7 +654,12 @@ function awaitingFeedbackNote(order: OrderDoc): string {
   const extra = [order.awaitingCustomerFeedbackBy?.trim(), order.awaitingCustomerFeedbackAt?.trim()]
     .filter((item): item is string => Boolean(item))
     .join(" ");
-  const sentence = "已回复客户，等客户确认是否推进。";
+  const code = statusCode(order.status);
+  const sentence = code === "WAITING_SCRIPT" || code === "WAITING_DRAFT" || code === "PENDING_PUBLISH"
+    ? "等客户反馈。客户可能直接提供脚本、草稿或发布视频。"
+    : code === "ABNORMAL_HANDLING"
+      ? "等客户反馈。"
+      : "已回复客户，等客户确认是否推进。";
   return extra ? `${sentence}${extra}` : sentence;
 }
 
@@ -823,6 +828,7 @@ function upgradeContextCard(
   // 第 8 版曾把项目状态和是否寄样写进订单会话。第 9 版拿掉这两项，改成待人工。
   // 第 10 版加上是否暂停 regenic。第 11 版加上待人工清标时间。
   // 第 12 版加上待客户反馈。动态属性最多 8 个，链接改回只写在卡片正文里。
+  // 第 13 版按 CRM 现在的徽章范围显示待客户反馈。
   // 停在旧版的订单再写一次，已经结束、不再变化的订单也会换过来。
   if ((cursor.face ?? 0) === 5 || cursor.face === 6) {
     const rewrite = contextRewrite(order, project, cursor).map((step) => (
@@ -832,10 +838,10 @@ function upgradeContextCard(
       emit(order, conversationLabel(order, project), cursor, records, rewrite);
       cursor.projectFp = shortHash(JSON.stringify(contextFingerprint(order, project)));
     }
-    cursor.face = 12;
+    cursor.face = 13;
     return;
   }
-  if ((cursor.face ?? 0) >= 12) {
+  if ((cursor.face ?? 0) >= 13) {
     return;
   }
   const steps = collapseExtraContext(order, project, cursor);
@@ -848,8 +854,8 @@ function upgradeContextCard(
     emit(order, conversationLabel(order, project), cursor, records, steps);
     cursor.projectFp = shortHash(JSON.stringify(contextFingerprint(order, project)));
   }
-  // 这一版已经带待客户反馈。新游标直接记到第 12 版，避免下一轮把同一张卡片再写一遍。
-  cursor.face = 12;
+  // 这一版已经按现在的徽章范围写过。新游标直接记到第 13 版，避免下一轮把同一张卡片再写一遍。
+  cursor.face = 13;
 }
 
 function collapseExtraContext(

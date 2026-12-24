@@ -175,7 +175,11 @@ test("the order chooser shows the delivery owner and can search by that name", (
   );
   assert.equal(
     chooserLabel({ ...rows[1], status: "NEGOTIATING", awaitingCustomerFeedback: true }),
-    "小红 · 春季 · 交付：李四 · 谈判中 · 选中：2026-11-20 09:00",
+    "小红 · 春季 · 交付：李四 · 谈判中（待客户反馈） · 选中：2026-11-20 09:00",
+  );
+  assert.equal(
+    chooserLabel({ ...rows[1], status: "TO_FOLLOW_UP", awaitingCustomerFeedback: true }),
+    "小红 · 春季 · 交付：李四 · 待跟进 · 选中：2026-11-20 09:00",
   );
   assert.equal(chooserLabel(rows[2]), "小刚 · 夏季");
   const options = rows.map((row) => ({ value: row.id, label: { literal: chooserLabel(row) } }));
@@ -1411,35 +1415,74 @@ test("awaiting customer feedback is written on the delivery order and can be cle
   assert.equal(cleared.cursor.awaitingFeedback, false);
 });
 
-test("awaiting customer feedback is only shown while following or bargaining", async () => {
+test("awaiting customer feedback badge follows the CRM delivery list", async () => {
   const negotiating = await runUntilLive(order({
     status: "NEGOTIATING",
     awaitingCustomerFeedback: true,
   }));
   assert.equal(
     recordText(negotiating.records.find((record) => record.external_id === "a:current-status")),
-    "当前状态: 谈判中",
+    "当前状态: 谈判中（待客户反馈）",
   );
-  assert.equal(negotiating.records.some((record) => String(record.external_id).includes(":awaiting-")), false);
+  assert.equal(negotiating.records.some((record) => String(record.external_id).includes(":awaiting-on-")), true);
   assert.match(
     recordText(negotiating.records.find((record) => record.external_id === "a:context")),
     /待客户反馈：是/,
   );
-  assert.doesNotMatch(
+  assert.match(
     recordText(negotiating.records.find((record) => record.external_id === "a:context")),
-    /待客户反馈：已回复客户/,
+    /待客户反馈：已回复客户，等客户确认是否推进。/,
   );
   assert.equal(
     recordSurface(negotiating.records.find((record) => record.external_id === "a:context")).conversation_attributes.awaiting_customer_feedback,
     "YES",
   );
   assert.equal(negotiating.cursor.awaitingFeedback, true);
-  assert.equal(negotiating.cursor.awaitingAnnounced, false);
+  assert.equal(negotiating.cursor.awaitingAnnounced, true);
+
+  const waiting = await runUntilLive(order({
+    status: "WAITING_SCRIPT",
+    awaitingCustomerFeedback: true,
+  }));
+  assert.equal(
+    recordText(waiting.records.find((record) => record.external_id === "a:current-status")),
+    "当前状态: 等待脚本（待客户反馈）",
+  );
+  assert.match(
+    recordText(waiting.records.find((record) => record.external_id === "a:context")),
+    /待客户反馈：等客户反馈。客户可能直接提供脚本、草稿或发布视频。/,
+  );
+
+  const pending = await runUntilLive(order({
+    status: "TO_FOLLOW_UP",
+    awaitingCustomerFeedback: true,
+  }));
+  assert.equal(
+    recordText(pending.records.find((record) => record.external_id === "a:current-status")),
+    "当前状态: 待跟进",
+  );
+  assert.equal(pending.records.some((record) => String(record.external_id).includes(":awaiting-")), false);
+  assert.match(
+    recordText(pending.records.find((record) => record.external_id === "a:context")),
+    /待客户反馈：是/,
+  );
+  assert.doesNotMatch(
+    recordText(pending.records.find((record) => record.external_id === "a:context")),
+    /待客户反馈：已回复客户/,
+  );
+  assert.equal(pending.cursor.awaitingFeedback, true);
+  assert.equal(pending.cursor.awaitingAnnounced, false);
 
   const bargaining = await runUntilLive(order({ status: "BARGAINING", awaitingCustomerFeedback: true }));
   assert.equal(
     recordText(bargaining.records.find((record) => record.external_id === "a:current-status")),
     "当前状态: 砍价中（待客户反馈）",
+  );
+
+  const chinese = await runUntilLive(order({ status: "跟进中", awaitingCustomerFeedback: true }));
+  assert.equal(
+    recordText(chinese.records.find((record) => record.external_id === "a:current-status")),
+    "当前状态: 跟进中（待客户反馈）",
   );
 });
 
@@ -1449,10 +1492,10 @@ test("leaving the badge status does not cancel a mark that is still on", async (
     awaitingCustomerFeedback: true,
     awaitingCustomerFeedbackAt: "2026-11-06T08:00:00.000Z",
   }));
-  const negotiating = await advanceDelivery({
+  const pending = await advanceDelivery({
     orderId: "a",
     order: order({
-      status: "NEGOTIATING",
+      status: "TO_FOLLOW_UP",
       awaitingCustomerFeedback: true,
       awaitingCustomerFeedbackAt: "2026-11-06T08:00:00.000Z",
       updatedTime: "2026-11-06T12:00:00.000Z",
@@ -1463,13 +1506,13 @@ test("leaving the badge status does not cancel a mark that is still on", async (
     pageSize: 20,
     now: "2026-11-06T12:05:00.000Z",
   });
-  assert.equal(negotiating.records.some((record) => String(record.external_id).includes(":awaiting-off-")), false);
+  assert.equal(pending.records.some((record) => String(record.external_id).includes(":awaiting-off-")), false);
   assert.equal(
-    recordText(negotiating.records.find((record) => record.external_id === "a:current-status")),
-    "当前状态: 谈判中",
+    recordText(pending.records.find((record) => record.external_id === "a:current-status")),
+    "当前状态: 待跟进",
   );
-  assert.equal(negotiating.cursor.awaitingFeedback, true);
-  assert.equal(negotiating.cursor.awaitingAnnounced, true);
+  assert.equal(pending.cursor.awaitingFeedback, true);
+  assert.equal(pending.cursor.awaitingAnnounced, true);
 
   const back = await advanceDelivery({
     orderId: "a",
@@ -1481,7 +1524,7 @@ test("leaving the badge status does not cancel a mark that is still on", async (
     }),
     project: project(),
     store: emptyStore(),
-    cursor: negotiating.cursor,
+    cursor: pending.cursor,
     pageSize: 20,
     now: "2026-11-06T13:05:00.000Z",
   });
@@ -1494,8 +1537,8 @@ test("leaving the badge status does not cancel a mark that is still on", async (
 });
 
 test("a hidden mark is announced once the badge status comes back", async () => {
-  const negotiating = await runUntilLive(order({
-    status: "NEGOTIATING",
+  const pending = await runUntilLive(order({
+    status: "TO_FOLLOW_UP",
     awaitingCustomerFeedback: true,
     awaitingCustomerFeedbackAt: "2026-11-06T08:00:00.000Z",
   }));
@@ -1509,7 +1552,7 @@ test("a hidden mark is announced once the badge status comes back", async () => 
     }),
     project: project(),
     store: emptyStore(),
-    cursor: negotiating.cursor,
+    cursor: pending.cursor,
     pageSize: 20,
     now: "2026-11-06T12:05:00.000Z",
   });
@@ -1985,7 +2028,7 @@ test("stored system steps are rewritten with a readable speaker", async () => {
   const ops = page.records.find((record) => record.external_id.endsWith("-ops"));
   assert.equal(ops.operation, "revise");
   assert.equal(recordSpeaker(ops), "给运营");
-  assert.equal(page.cursor.face, 12);
+  assert.equal(page.cursor.face, 13);
 });
 
 test("an order card with status names is rewritten once with status codes", async () => {
@@ -2015,7 +2058,7 @@ test("an order card with status names is rewritten once with status codes", asyn
   assert.equal("creator_url" in recordSurface(context).conversation_attributes, false);
   assert.equal(recordSurface(context).conversation_attributes.awaiting_customer_feedback, "NO");
   assert.match(recordText(context), /待客户反馈：否/);
-  assert.equal(page.cursor.face, 12);
+  assert.equal(page.cursor.face, 13);
   const again = await advanceDelivery({
     orderId: "a",
     order: order({ status: "FOLLOWING", selectedTime: "2026-11-01T08:00:00.000Z" }),
@@ -2050,7 +2093,7 @@ test("an already synced order card picks up the waiting-for-person mark", async 
   assert.equal(recordSurface(context).conversation_attributes.human_review, "YES");
   assert.equal("project_status" in recordSurface(context).conversation_attributes, false);
   assert.equal("require_sample" in recordSurface(context).conversation_attributes, false);
-  assert.equal(page.cursor.face, 12);
+  assert.equal(page.cursor.face, 13);
 });
 
 test("an already synced order card picks up the regenic pause mark", async () => {
@@ -2073,7 +2116,7 @@ test("an already synced order card picks up the regenic pause mark", async () =>
   assert.equal(context.operation, "revise");
   assert.match(recordText(context), /是否暂停 regenic：是/);
   assert.equal(recordSurface(context).conversation_attributes.regenic_paused, "YES");
-  assert.equal(page.cursor.face, 12);
+  assert.equal(page.cursor.face, 13);
 });
 
 test("an already synced order card picks up the human-review clear time", async () => {
@@ -2096,7 +2139,7 @@ test("an already synced order card picks up the human-review clear time", async 
   assert.equal(context.operation, "revise");
   assert.match(recordText(context), /待人工清标时间：2026-11-06 10:15:30/);
   assert.equal(recordSurface(context).conversation_attributes.delivery_human_review_cleared_at, "2026-11-06T10:15:30.000Z");
-  assert.equal(page.cursor.face, 12);
+  assert.equal(page.cursor.face, 13);
 });
 
 test("an already synced order card picks up the awaiting-customer-feedback mark", async () => {
@@ -2120,7 +2163,38 @@ test("an already synced order card picks up the awaiting-customer-feedback mark"
   assert.match(recordText(context), /待客户反馈：是/);
   assert.equal(recordSurface(context).conversation_attributes.awaiting_customer_feedback, "YES");
   assert.equal("creator_url" in recordSurface(context).conversation_attributes, false);
-  assert.equal(page.cursor.face, 12);
+  assert.equal(page.cursor.face, 13);
+});
+
+test("an already synced negotiating order picks up the awaiting-customer-feedback badge", async () => {
+  const cursor = emptyOrderCursor();
+  cursor.stage = "live";
+  cursor.face = 12;
+  cursor.status = "NEGOTIATING";
+  cursor.awaitingFeedback = true;
+  cursor.awaitingAnnounced = false;
+  cursor.fp.context = "old";
+  cursor.projectFp = "old";
+  const page = await advanceDelivery({
+    orderId: "a",
+    order: order({ status: "NEGOTIATING", awaitingCustomerFeedback: true }),
+    project: project(),
+    store: emptyStore(),
+    cursor,
+    pageSize: 20,
+    now: "2026-11-07T03:00:00.000Z",
+  });
+  const context = page.records.find((record) => record.external_id.endsWith(":context"));
+  assert.equal(context.operation, "revise");
+  assert.match(recordText(context), /待客户反馈：是/);
+  assert.match(recordText(context), /待客户反馈：已回复客户，等客户确认是否推进。/);
+  assert.equal(
+    recordText(page.records.find((record) => record.external_id === "a:current-status")),
+    "当前状态: 谈判中（待客户反馈）",
+  );
+  assert.equal(page.records.filter((record) => String(record.external_id).includes(":awaiting-on-")).length, 1);
+  assert.equal(page.cursor.face, 13);
+  assert.equal(page.cursor.awaitingAnnounced, true);
 });
 
 test("clearing the waiting-for-person mark writes the clear time on the order card", async () => {

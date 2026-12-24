@@ -60,7 +60,7 @@ export interface OrderDoc {
   status?: string;
   /**
    * selectedWorkflow.awaitingCustomerFeedback。
-   * 不是交付状态。只有 true 算已标记。跟进中、砍价中时，交付列表在状态旁边显示「待客户反馈」。
+   * 不是交付状态。只有 true 算已标记。跟进中、谈判中、砍价中、等待脚本、等待草稿、待发布、异常处理时，交付列表在状态旁边显示「待客户反馈」。
    */
   awaitingCustomerFeedback?: boolean;
   /** selectedWorkflow.awaitingCustomerFeedbackAt。 */
@@ -206,7 +206,7 @@ export interface OpenOrderHead {
   projectName?: string;
   bloggerLink?: string;
   status?: string;
-  /** 跟进中或砍价中，并且标了待客户反馈。 */
+  /** 交付列表会挂徽章的状态下，并且标了待客户反馈。 */
   awaitingCustomerFeedback?: boolean;
   /** 选中时间。Mongo 里是日期，这里收成 ISO。 */
   selectedTime?: string;

@@ -455,7 +455,7 @@ test("an order conversation written before the project link gets its context rew
   const context = advanced.records.find((record) => record.external_id === "a:context");
   assert.equal(context.operation, "revise");
   assert.match(recordText(context), /项目会话：crm-project:p1/);
-  assert.equal(advanced.cursor.face, 12);
+  assert.equal(advanced.cursor.face, 13);
 });
 
 test("order context includes script, draft and publish links", async () => {
