@@ -60,7 +60,7 @@ export interface OrderDoc {
   status?: string;
   /**
    * selectedWorkflow.awaitingCustomerFeedback。
-   * 不是交付状态。跟进中、砍价中时，交付列表在状态旁边显示「待客户反馈」。
+   * 不是交付状态。只有 true 算已标记。跟进中、砍价中时，交付列表在状态旁边显示「待客户反馈」。
    */
   awaitingCustomerFeedback?: boolean;
   /** selectedWorkflow.awaitingCustomerFeedbackAt。 */

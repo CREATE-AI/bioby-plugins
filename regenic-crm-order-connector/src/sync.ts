@@ -822,6 +822,7 @@ function upgradeContextCard(
   // 第 5 版只收过订单卡片，字段是后来加的。第 6 版的状态写的是中文名，第 7 版改成编码。
   // 第 8 版曾把项目状态和是否寄样写进订单会话。第 9 版拿掉这两项，改成待人工。
   // 第 10 版加上是否暂停 regenic。第 11 版加上待人工清标时间。
+  // 第 12 版加上待客户反馈。动态属性最多 8 个，链接改回只写在卡片正文里。
   // 停在旧版的订单再写一次，已经结束、不再变化的订单也会换过来。
   if ((cursor.face ?? 0) === 5 || cursor.face === 6) {
     const rewrite = contextRewrite(order, project, cursor).map((step) => (
@@ -831,10 +832,10 @@ function upgradeContextCard(
       emit(order, conversationLabel(order, project), cursor, records, rewrite);
       cursor.projectFp = shortHash(JSON.stringify(contextFingerprint(order, project)));
     }
-    cursor.face = 11;
+    cursor.face = 12;
     return;
   }
-  if ((cursor.face ?? 0) >= 11) {
+  if ((cursor.face ?? 0) >= 12) {
     return;
   }
   const steps = collapseExtraContext(order, project, cursor);
@@ -847,8 +848,8 @@ function upgradeContextCard(
     emit(order, conversationLabel(order, project), cursor, records, steps);
     cursor.projectFp = shortHash(JSON.stringify(contextFingerprint(order, project)));
   }
-  // 这一版已经带待人工清标时间。新游标直接记到第 11 版，避免下一轮把同一张卡片再写一遍。
-  cursor.face = 11;
+  // 这一版已经带待客户反馈。新游标直接记到第 12 版，避免下一轮把同一张卡片再写一遍。
+  cursor.face = 12;
 }
 
 function collapseExtraContext(
@@ -1051,13 +1052,13 @@ function orderFace(order: OrderDoc): Record<string, string> | undefined {
   const collection = collectionRollup(order.collections);
   if (collection) face.collection_status = collection;
   if (order.nickname?.trim()) face.creator_name = order.nickname.trim();
-  if (order.bloggerLink?.trim()) face.creator_url = order.bloggerLink.trim();
   const selected = collectionDay(order.selectedTime);
   if (selected) face.selected_on = selected;
   face.human_review = order.reviewNeeded === true ? "YES" : "NO";
   face.regenic_paused = order.regenicPaused === true ? "YES" : "NO";
   const cleared = attributeInstant(order.reviewClearedAt);
   if (cleared) face.delivery_human_review_cleared_at = cleared;
+  face.awaiting_customer_feedback = order.awaitingCustomerFeedback === true ? "YES" : "NO";
   return Object.keys(face).length > 0 ? face : undefined;
 }
 
@@ -1482,6 +1483,7 @@ function contextText(order: OrderDoc, project: ProjectDoc | null): string {
     `交付状态：${statusLabel(order.status)}`,
     `待人工：${order.reviewNeeded === true ? "是" : "否"}`,
     `是否暂停 regenic：${order.regenicPaused === true ? "是" : "否"}`,
+    `待客户反馈：${order.awaitingCustomerFeedback === true ? "是" : "否"}`,
   ];
   const cleared = clearedClock(order.reviewClearedAt);
   if (cleared) {
@@ -1548,9 +1550,10 @@ function contextFingerprint(order: OrderDoc, project: ProjectDoc | null): unknow
     owner: order.deliveryOwner ?? "",
     published: order.publishTime ?? "",
     ...(order.trackingNumber?.trim() ? { tracking: order.trackingNumber.trim() } : {}),
-    // 没显示徽章时不放键。否则已经同步过、没标待客户反馈的订单会整批再写一遍上下文。
+    awaiting: order.awaitingCustomerFeedback === true,
+    // 没显示徽章时不放说明。标记本身已经写在待客户反馈是/否里。
     ...(showsAwaitingCustomerFeedback(order.status, order.awaitingCustomerFeedback)
-      ? { awaiting: awaitingFeedbackNote(order) }
+      ? { awaitingNote: awaitingFeedbackNote(order) }
       : {}),
     ...(orderFace(order) ? { face: orderFace(order) } : {}),
     // 空的项不放键。否则已同步过、这几项都没填的订单，会因为多了空键全部再写一条订单消息。

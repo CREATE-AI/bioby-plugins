@@ -732,7 +732,7 @@ test("delivery threads do not match the AI review source", () => {
   const fields = crmDeliverySyncDriver.subjectCatalog().conversation_fields;
   assert.deepEqual(
     fields.map((field) => field.key),
-    ["delivery_status", "collection_status", "creator_name", "creator_url", "selected_on", "human_review", "regenic_paused", "delivery_human_review_cleared_at"],
+    ["delivery_status", "collection_status", "creator_name", "selected_on", "human_review", "regenic_paused", "delivery_human_review_cleared_at", "awaiting_customer_feedback"],
   );
 });
 
@@ -1355,7 +1355,15 @@ test("awaiting customer feedback is written on the delivery order and can be cle
   );
   assert.match(
     recordText(marked.records.find((record) => record.external_id === "a:context")),
+    /待客户反馈：是/,
+  );
+  assert.match(
+    recordText(marked.records.find((record) => record.external_id === "a:context")),
     /待客户反馈：已回复客户，等客户确认是否推进。张三 2026-11-06T08:00:00.000Z/,
+  );
+  assert.equal(
+    recordSurface(marked.records.find((record) => record.external_id === "a:context")).conversation_attributes.awaiting_customer_feedback,
+    "YES",
   );
   assert.match(
     recordText(marked.records.find((record) => String(record.external_id).includes(":awaiting-on-"))),
@@ -1397,7 +1405,9 @@ test("awaiting customer feedback is written on the delivery order and can be cle
   );
   const clearedContext = cleared.records.find((record) => record.external_id === "a:context");
   assert.equal(clearedContext.operation, "revise");
-  assert.doesNotMatch(recordText(clearedContext), /待客户反馈/);
+  assert.match(recordText(clearedContext), /待客户反馈：否/);
+  assert.doesNotMatch(recordText(clearedContext), /待客户反馈：已回复客户/);
+  assert.equal(recordSurface(clearedContext).conversation_attributes.awaiting_customer_feedback, "NO");
   assert.equal(cleared.cursor.awaitingFeedback, false);
 });
 
@@ -1411,9 +1421,17 @@ test("awaiting customer feedback is only shown while following or bargaining", a
     "当前状态: 谈判中",
   );
   assert.equal(negotiating.records.some((record) => String(record.external_id).includes(":awaiting-")), false);
+  assert.match(
+    recordText(negotiating.records.find((record) => record.external_id === "a:context")),
+    /待客户反馈：是/,
+  );
   assert.doesNotMatch(
     recordText(negotiating.records.find((record) => record.external_id === "a:context")),
-    /待客户反馈/,
+    /待客户反馈：已回复客户/,
+  );
+  assert.equal(
+    recordSurface(negotiating.records.find((record) => record.external_id === "a:context")).conversation_attributes.awaiting_customer_feedback,
+    "YES",
   );
   assert.equal(negotiating.cursor.awaitingFeedback, true);
   assert.equal(negotiating.cursor.awaitingAnnounced, false);
@@ -1527,7 +1545,15 @@ test("an already synced delivery order picks up awaiting customer feedback on th
   assert.equal(marked.records.filter((record) => String(record.external_id).includes(":awaiting-on-")).length, 1);
   assert.match(
     recordText(marked.records.find((record) => record.external_id === "a:context")),
+    /待客户反馈：是/,
+  );
+  assert.match(
+    recordText(marked.records.find((record) => record.external_id === "a:context")),
     /待客户反馈：已回复客户，等客户确认是否推进。/,
+  );
+  assert.equal(
+    recordSurface(marked.records.find((record) => record.external_id === "a:context")).conversation_attributes.awaiting_customer_feedback,
+    "YES",
   );
 });
 
@@ -1959,7 +1985,7 @@ test("stored system steps are rewritten with a readable speaker", async () => {
   const ops = page.records.find((record) => record.external_id.endsWith("-ops"));
   assert.equal(ops.operation, "revise");
   assert.equal(recordSpeaker(ops), "给运营");
-  assert.equal(page.cursor.face, 11);
+  assert.equal(page.cursor.face, 12);
 });
 
 test("an order card with status names is rewritten once with status codes", async () => {
@@ -1986,7 +2012,10 @@ test("an order card with status names is rewritten once with status codes", asyn
   assert.match(recordText(context), /是否暂停 regenic：否/);
   assert.equal("project_status" in recordSurface(context).conversation_attributes, false);
   assert.equal("require_sample" in recordSurface(context).conversation_attributes, false);
-  assert.equal(page.cursor.face, 11);
+  assert.equal("creator_url" in recordSurface(context).conversation_attributes, false);
+  assert.equal(recordSurface(context).conversation_attributes.awaiting_customer_feedback, "NO");
+  assert.match(recordText(context), /待客户反馈：否/);
+  assert.equal(page.cursor.face, 12);
   const again = await advanceDelivery({
     orderId: "a",
     order: order({ status: "FOLLOWING", selectedTime: "2026-11-01T08:00:00.000Z" }),
@@ -2021,7 +2050,7 @@ test("an already synced order card picks up the waiting-for-person mark", async 
   assert.equal(recordSurface(context).conversation_attributes.human_review, "YES");
   assert.equal("project_status" in recordSurface(context).conversation_attributes, false);
   assert.equal("require_sample" in recordSurface(context).conversation_attributes, false);
-  assert.equal(page.cursor.face, 11);
+  assert.equal(page.cursor.face, 12);
 });
 
 test("an already synced order card picks up the regenic pause mark", async () => {
@@ -2044,7 +2073,7 @@ test("an already synced order card picks up the regenic pause mark", async () =>
   assert.equal(context.operation, "revise");
   assert.match(recordText(context), /是否暂停 regenic：是/);
   assert.equal(recordSurface(context).conversation_attributes.regenic_paused, "YES");
-  assert.equal(page.cursor.face, 11);
+  assert.equal(page.cursor.face, 12);
 });
 
 test("an already synced order card picks up the human-review clear time", async () => {
@@ -2067,7 +2096,31 @@ test("an already synced order card picks up the human-review clear time", async 
   assert.equal(context.operation, "revise");
   assert.match(recordText(context), /待人工清标时间：2026-11-06 10:15:30/);
   assert.equal(recordSurface(context).conversation_attributes.delivery_human_review_cleared_at, "2026-11-06T10:15:30.000Z");
-  assert.equal(page.cursor.face, 11);
+  assert.equal(page.cursor.face, 12);
+});
+
+test("an already synced order card picks up the awaiting-customer-feedback mark", async () => {
+  const cursor = emptyOrderCursor();
+  cursor.stage = "live";
+  cursor.face = 11;
+  cursor.status = "FOLLOWING";
+  cursor.fp.context = "old";
+  cursor.projectFp = "old";
+  const page = await advanceDelivery({
+    orderId: "a",
+    order: order({ status: "FOLLOWING", awaitingCustomerFeedback: true }),
+    project: project(),
+    store: emptyStore(),
+    cursor,
+    pageSize: 20,
+    now: "2026-11-07T03:00:00.000Z",
+  });
+  const context = page.records.find((record) => record.external_id.endsWith(":context"));
+  assert.equal(context.operation, "revise");
+  assert.match(recordText(context), /待客户反馈：是/);
+  assert.equal(recordSurface(context).conversation_attributes.awaiting_customer_feedback, "YES");
+  assert.equal("creator_url" in recordSurface(context).conversation_attributes, false);
+  assert.equal(page.cursor.face, 12);
 });
 
 test("clearing the waiting-for-person mark writes the clear time on the order card", async () => {

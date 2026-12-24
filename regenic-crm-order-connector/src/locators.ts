@@ -7,6 +7,7 @@ export const PROJECT_LEVEL_CODES = ["LARGE", "MEDIUM", "SMALL"] as const;
 export const PROJECT_STATUS_CODES = ["DRAFT", "IN_PROGRESS", "PAUSED", "ENDED"] as const;
 export const REQUIRE_SAMPLE_CODES = ["YES", "NO"] as const;
 export const REGENIC_PAUSED_CODES = ["YES", "NO"] as const;
+export const AWAITING_FEEDBACK_CODES = ["YES", "NO"] as const;
 
 export const SOURCE = "crm-delivery";
 export const CONNECTOR_TYPE = "crm-delivery-sync";
@@ -63,7 +64,6 @@ export function subjectCatalog(): SubjectCatalog {
         options: COLLECTION_STATUS_CODES.map((code) => ({ value: code, label: `collection.${code}` })),
       },
       { key: "creator_name", label: "attribute.creatorName" },
-      { key: "creator_url", label: "attribute.creatorUrl" },
       { key: "selected_on", label: "attribute.selectedOn", type: "date" },
       {
         key: "human_review",
@@ -84,6 +84,12 @@ export function subjectCatalog(): SubjectCatalog {
         key: "delivery_human_review_cleared_at",
         label: "attribute.humanReviewClearedAt",
         type: "datetime",
+      },
+      {
+        key: "awaiting_customer_feedback",
+        label: "attribute.awaitingFeedback",
+        type: "enum",
+        options: AWAITING_FEEDBACK_CODES.map((code) => ({ value: code, label: `awaitingFeedback.${code}` })),
       },
     ],
   } as SubjectCatalog;
