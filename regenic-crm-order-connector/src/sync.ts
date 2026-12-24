@@ -151,6 +151,11 @@ export async function advanceDelivery(input: {
     const records: IngestRecord[] = [];
     const label = conversationLabel(order, input.project);
     upgradeContextCard(order, input.project, cursor, records);
+    // 异常处理算结束，CRM 仍允许打上或取消待客户反馈。卡片、属性和标记步骤继续跟上。
+    if (statusCode(order.status) === "ABNORMAL_HANDLING") {
+      emit(order, label, cursor, records, contextSteps(order, input.project, cursor, true));
+      emit(order, label, cursor, records, awaitingFeedbackSteps(order, cursor, input.now));
+    }
     emit(order, label, cursor, records, collectionSteps(order, cursor));
     dropEndNote(order, input.project, cursor, records, input.now);
     placeCurrentStatus(order, input.orderId, label, cursor, records, input.now);

@@ -2197,6 +2197,80 @@ test("an already synced negotiating order picks up the awaiting-customer-feedbac
   assert.equal(page.cursor.awaitingAnnounced, true);
 });
 
+test("an ended abnormal-handling order still syncs awaiting customer feedback", async () => {
+  const ended = await advanceUntilSettled(order({ status: "ABNORMAL_HANDLING", inDeliveryView: true }));
+  assert.equal(ended.cursor.ended, true);
+
+  const quiet = await advanceDelivery({
+    orderId: "a",
+    order: order({ status: "ABNORMAL_HANDLING", inDeliveryView: true }),
+    project: null,
+    store: emptyStore(),
+    cursor: ended.cursor,
+    pageSize: 20,
+    now: "2026-11-06T11:00:00.000Z",
+  });
+  assert.equal(quiet.records.length, 0);
+
+  const marked = await advanceDelivery({
+    orderId: "a",
+    order: order({
+      status: "ABNORMAL_HANDLING",
+      inDeliveryView: true,
+      awaitingCustomerFeedback: true,
+      awaitingCustomerFeedbackAt: "2026-11-06T12:00:00.000Z",
+      awaitingCustomerFeedbackBy: "张三",
+      updatedTime: "2026-11-06T12:00:00.000Z",
+    }),
+    project: null,
+    store: emptyStore(),
+    cursor: quiet.cursor,
+    pageSize: 20,
+    now: "2026-11-06T12:05:00.000Z",
+  });
+  const markedContext = marked.records.find((record) => record.external_id.endsWith(":context"));
+  assert.equal(markedContext.operation, "revise");
+  assert.match(recordText(markedContext), /待客户反馈：是/);
+  assert.match(recordText(markedContext), /待客户反馈：等客户反馈。张三 2026-11-06T12:00:00.000Z/);
+  assert.equal(recordSurface(markedContext).conversation_attributes.awaiting_customer_feedback, "YES");
+  assert.equal(
+    recordText(marked.records.find((record) => record.external_id === "a:current-status")),
+    "当前状态: 异常处理（待客户反馈）",
+  );
+  assert.equal(marked.records.filter((record) => String(record.external_id).includes(":awaiting-on-")).length, 1);
+  assert.equal(marked.cursor.ended, true);
+  assert.equal(marked.cursor.awaitingFeedback, true);
+
+  const cleared = await advanceDelivery({
+    orderId: "a",
+    order: order({
+      status: "ABNORMAL_HANDLING",
+      inDeliveryView: true,
+      updatedTime: "2026-11-06T13:00:00.000Z",
+    }),
+    project: null,
+    store: emptyStore(),
+    cursor: marked.cursor,
+    pageSize: 20,
+    now: "2026-11-06T13:05:00.000Z",
+  });
+  const clearedContext = cleared.records.find((record) => record.external_id.endsWith(":context"));
+  assert.equal(clearedContext.operation, "revise");
+  assert.match(recordText(clearedContext), /待客户反馈：否/);
+  assert.doesNotMatch(recordText(clearedContext), /待客户反馈：等客户反馈。/);
+  assert.equal(recordSurface(clearedContext).conversation_attributes.awaiting_customer_feedback, "NO");
+  assert.equal(
+    recordText(cleared.records.find((record) => record.external_id === "a:current-status")),
+    "当前状态: 异常处理",
+  );
+  assert.match(
+    recordText(cleared.records.find((record) => String(record.external_id).includes(":awaiting-off-"))),
+    /待客户反馈：已取消/,
+  );
+  assert.equal(cleared.cursor.ended, true);
+  assert.equal(cleared.cursor.awaitingFeedback, false);
+});
+
 test("clearing the waiting-for-person mark writes the clear time on the order card", async () => {
   const first = await runUntilLive(order({ reviewNeeded: true, reviewAt: "2026-11-06T09:30:00.000Z" }), project());
   const card = first.records.find((record) => record.external_id.endsWith(":context"));
