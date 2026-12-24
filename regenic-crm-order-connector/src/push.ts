@@ -32,6 +32,16 @@ const tokens = new Map<string, string>();
 const wakes = new Map<string, () => void>();
 const progressMemory = new Map<string, PushSnapshot>();
 const threadCache = new Map<string, Set<string>>();
+const pushLogs = new Map<string, { at: number; skipped: number }>();
+
+/** 内核堆到临界时先停手，避免失败重试把内存继续抬上去。 */
+const PRESSURE_CRITICAL_WAIT_MS = 1_000;
+/** 内核偏忙时每张订单之间让一让。 */
+const PRESSURE_ELEVATED_WAIT_MS = 200;
+/** 连续这么多张都没写完，这一轮剩下的先停，等下一轮再试。 */
+const PUSH_FAIL_STREAK_LIMIT = 8;
+/** 同一安装的失败日志最多这么密，避免刷盘把内存和磁盘一起拖住。 */
+const PUSH_LOG_WINDOW_MS = 5_000;
 
 interface PushSnapshot {
   discoveredIds: string[];
@@ -60,6 +70,7 @@ export function resetPushState(): void {
   wakes.clear();
   progressMemory.clear();
   threadCache.clear();
+  pushLogs.clear();
 }
 
 export function isPushRunning(installationId: string): boolean {
@@ -483,6 +494,10 @@ function startLoop(input: {
     await sleep(500, abort.signal, installationId);
     while (!abort.signal.aborted) {
       try {
+        await waitForPushCapacity(installationId, abort.signal);
+        if (abort.signal.aborted) {
+          break;
+        }
         const heads = await input.list();
         notePushList(installationId, heads.map((row) => row.id), input.source);
         const current = new Set(heads.map((row) => row.id));
@@ -498,14 +513,25 @@ function startLoop(input: {
         const active = heads.filter((row) => !input.skip?.(row));
         const lanes = splitPushLanes(active, pushedIds(input.source));
         const yielded = new Set(lanes.fresh.map((row) => row.id));
+        let failStreak = 0;
+        let halted = false;
         await runPushQueues({
           fresh: lanes.fresh,
           recheck: lanes.recheck,
           gone,
           concurrency: input.concurrency,
           signal: abort.signal,
-          takeFresh: () => listFreshSince(input, installationId, current, kept, yielded),
+          takeFresh: () => halted
+            ? Promise.resolve([])
+            : listFreshSince(input, installationId, current, kept, yielded),
           run: async (row) => {
+            if (halted || abort.signal.aborted) {
+              return;
+            }
+            await waitForPushCapacity(installationId, abort.signal);
+            if (halted || abort.signal.aborted) {
+              return;
+            }
             try {
               if (!current.has(row.id) && input.skipGone) {
                 const action = await input.skipGone(row.id);
@@ -517,15 +543,21 @@ function startLoop(input: {
                 }
               }
               await input.pushOne(row, abort.signal);
+              failStreak = 0;
             } catch (error) {
               if (!current.has(row.id)) {
                 kept.add(row.id);
               }
+              failStreak += 1;
               logPush(installationId, row.id, error);
+              if (failStreak >= PUSH_FAIL_STREAK_LIMIT) {
+                halted = true;
+                logPush(installationId, "", new Error("连续推送失败，这一轮先停"));
+              }
             }
           },
         });
-        if (!abort.signal.aborted && input.onSkip && skipped.length > 0) {
+        if (!abort.signal.aborted && !halted && input.onSkip && skipped.length > 0) {
           await runPushQueues({
             fresh: skipped,
             recheck: [],
@@ -533,6 +565,10 @@ function startLoop(input: {
             concurrency: input.concurrency,
             signal: abort.signal,
             run: async (row) => {
+              if (halted || abort.signal.aborted) {
+                return;
+              }
+              await waitForPushCapacity(installationId, abort.signal);
               try {
                 await input.onSkip?.(row);
               } catch (error) {
@@ -541,7 +577,7 @@ function startLoop(input: {
             },
           });
         }
-        if (!abort.signal.aborted) {
+        if (!abort.signal.aborted && !halted) {
           saveSeen(installationId, [...kept]);
         }
       } catch (error) {
@@ -610,6 +646,14 @@ export async function submitPushBatch(
   });
   if (posted) {
     notePushMessages(installation.id, ack.accepted_count);
+  } else {
+    logPush(
+      installation.id,
+      streamKey,
+      new Error(
+        `推送没有写完 accepted=${ack.accepted_count} duplicate=${ack.duplicate_count} quarantined=${ack.quarantined_count} retryable=${ack.retryable_count} sent=${records.length}`,
+      ),
+    );
   }
   return posted;
 }
@@ -850,7 +894,35 @@ function saveSeen(installationId: string, ids: string[]): void {
   renameSync(tmp, path);
 }
 
+async function waitForPushCapacity(installationId: string, signal: AbortSignal): Promise<void> {
+  let logged = false;
+  while (!signal.aborted) {
+    const level = hosts.get(installationId)?.pushPressure?.() ?? "ok";
+    if (level === "critical") {
+      if (!logged) {
+        logPush(installationId, "", new Error("内核内存紧张，推送先停"));
+        logged = true;
+      }
+      await sleep(PRESSURE_CRITICAL_WAIT_MS, signal, installationId);
+      continue;
+    }
+    if (level === "elevated") {
+      await sleep(PRESSURE_ELEVATED_WAIT_MS, signal, installationId);
+    }
+    return;
+  }
+}
+
 function logPush(installationId: string, id: string, error: unknown): void {
   const message = error instanceof Error ? error.message : "推送失败";
-  console.error(`[crm-push] ${installationId} ${id} ${message}`);
+  const now = Date.now();
+  const previous = pushLogs.get(installationId);
+  if (previous && now - previous.at < PUSH_LOG_WINDOW_MS) {
+    previous.skipped += 1;
+    return;
+  }
+  const skipped = previous?.skipped ?? 0;
+  pushLogs.set(installationId, { at: now, skipped: 0 });
+  const extra = skipped > 0 ? ` 另有 ${skipped} 次` : "";
+  console.error(`[crm-push] ${installationId} ${id} ${message}${extra}`);
 }

@@ -3463,6 +3463,194 @@ test("ended orders stay in the push loop", async () => {
   }
 });
 
+test("critical kernel pressure pauses the push loop until memory recovers", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "crm-push-pressure-"));
+  setPushStateDir(dir);
+  setDeliveryCursorDir(dir);
+  resetDeliveryCursorMemory();
+  resetPushState();
+  const id = `push-pressure-${process.pid}`;
+  const read = [];
+  let level = "critical";
+  setThreadFoldClient({
+    async read() {
+      return { found: false, hidden: false, version: 0 };
+    },
+    async write() {
+      return "ok";
+    },
+  });
+  rememberPushHost(id, {
+    pushPressure: () => level,
+    push: async (_installation, batch) => ({
+      installation_id: id,
+      stream_key: batch.stream_key,
+      batch_id: batch.batch_id,
+      accepted_count: batch.events.length,
+      duplicate_count: 0,
+      quarantined_count: 0,
+      retryable_count: 0,
+      records: [],
+    }),
+  });
+  startDeliveryPush({
+    installation: {
+      id,
+      org_id: "local-owner",
+      connector_type: "crm-delivery-sync",
+      status: "enabled",
+      config: {},
+      created_at: "2026-11-20T00:00:00.000Z",
+      updated_at: "v1",
+    },
+    intervalMs: 60_000,
+    concurrency: 1,
+    pageSize: 1,
+    listHeads: async () => [{ id: "order-pressure", status: "FOLLOWING" }],
+    readOrder: async (orderId) => {
+      read.push(orderId);
+      return { order: null, project: null, store: emptyStore() };
+    },
+  });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    assert.deepEqual(read, []);
+    level = "ok";
+    const started = Date.now();
+    while (read.length === 0 && Date.now() - started < 2500) {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    assert.deepEqual(read, ["order-pressure"]);
+  } finally {
+    stopPush(id);
+    forgetPushHost(id);
+    setThreadFoldClient();
+    resetDeliveryCursorMemory();
+    setDeliveryCursorDir(join(homedir(), ".regenic", "crm-delivery-cursors"));
+    setPushStateDir();
+    resetPushState();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("eight failed writes stop the rest of the round", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "crm-push-halt-"));
+  setPushStateDir(dir);
+  setDeliveryCursorDir(dir);
+  resetDeliveryCursorMemory();
+  resetPushState();
+  const id = `push-halt-${process.pid}`;
+  const read = [];
+  const heads = Array.from({ length: 12 }, (_, index) => ({ id: `order-${index}`, status: "FOLLOWING" }));
+  setThreadFoldClient({
+    async read() {
+      return { found: false, hidden: false, version: 0 };
+    },
+    async write() {
+      return "ok";
+    },
+  });
+  rememberPushHost(id, {
+    push: async (_installation, batch) => ({
+      installation_id: id,
+      stream_key: batch.stream_key,
+      batch_id: batch.batch_id,
+      accepted_count: 0,
+      duplicate_count: 0,
+      quarantined_count: 0,
+      retryable_count: batch.events.length,
+      records: [],
+    }),
+  });
+  startDeliveryPush({
+    installation: {
+      id,
+      org_id: "local-owner",
+      connector_type: "crm-delivery-sync",
+      status: "enabled",
+      config: {},
+      created_at: "2026-11-20T00:00:00.000Z",
+      updated_at: "v1",
+    },
+    intervalMs: 60_000,
+    concurrency: 1,
+    pageSize: 1,
+    listHeads: async () => heads,
+    readOrder: async (orderId) => {
+      read.push(orderId);
+      return { order: null, project: null, store: emptyStore() };
+    },
+  });
+  try {
+    const started = Date.now();
+    while (read.length < 8 && Date.now() - started < 3000) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.equal(read.length, 8);
+    assert.deepEqual(read, heads.slice(0, 8).map((row) => row.id));
+  } finally {
+    stopPush(id);
+    forgetPushHost(id);
+    setThreadFoldClient();
+    resetDeliveryCursorMemory();
+    setDeliveryCursorDir(join(homedir(), ".regenic", "crm-delivery-cursors"));
+    setPushStateDir();
+    resetPushState();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("push failures are logged at most once every few seconds", async () => {
+  resetPushState();
+  const installation = {
+    id: "install-log",
+    org_id: "local-owner",
+    connector_type: "crm-delivery-sync",
+    status: "enabled",
+    config: {},
+    created_at: "2026-11-17T00:00:00.000Z",
+    updated_at: "2026-11-17T00:00:00.000Z",
+  };
+  const record = {
+    schema_version: 1,
+    source: "crm-delivery",
+    external_id: "order:context",
+    operation: "create",
+    occurred_at: "2026-11-17T00:00:00.000Z",
+    actor: { type: "assistant", id: "crm-delivery:assistant:订单" },
+    content: [{ type: "text", text: "达人：甲" }],
+  };
+  const lines = [];
+  const original = console.error;
+  console.error = (...args) => {
+    lines.push(args.map(String).join(" "));
+  };
+  rememberPushHost(installation.id, {
+    push: async (_installation, batch) => ({
+      installation_id: installation.id,
+      stream_key: batch.stream_key,
+      batch_id: batch.batch_id,
+      accepted_count: 0,
+      duplicate_count: 0,
+      quarantined_count: 0,
+      retryable_count: 1,
+      records: [],
+    }),
+  });
+  try {
+    assert.equal(await submitPushBatch(installation, "crm-delivery:order", [record]), false);
+    assert.equal(await submitPushBatch(installation, "crm-delivery:order", [record]), false);
+    assert.equal(await submitPushBatch(installation, "crm-delivery:order", [record]), false);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /推送没有写完/);
+    assert.match(lines[0], /retryable=1/);
+  } finally {
+    console.error = original;
+    resetPushState();
+  }
+});
+
 function order(extra = {}) {
   return {
     id: "a",
