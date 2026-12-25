@@ -150,6 +150,9 @@ export async function advanceDelivery(input: {
   ) {
     const records: IngestRecord[] = [];
     const label = conversationLabel(order, input.project);
+    // 先按旧水位拉信。回款、待客户反馈和结束句作废都会把水位往后推，放在拉信前面会把更早到的新邮件跳过。
+    const mailsMore = await pullMails(input, cursor, label, records, input.pageSize, true);
+    emit(order, label, cursor, records, dropAutoNotes(order, cursor));
     upgradeContextCard(order, input.project, cursor, records);
     // 异常处理算结束，CRM 仍允许打上或取消待客户反馈。卡片、属性和标记步骤继续跟上。
     if (statusCode(order.status) === "ABNORMAL_HANDLING") {
@@ -159,14 +162,6 @@ export async function advanceDelivery(input: {
     emit(order, label, cursor, records, collectionSteps(order, cursor));
     dropEndNote(order, input.project, cursor, records, input.now);
     // 会话已经结束，跟进、变更日志和决策不再追加。达人来信和这张单后来发出的信仍按水位补上。
-    const mailsMore = await pullMails(
-      input,
-      cursor,
-      label,
-      records,
-      Math.max(1, input.pageSize - records.length),
-      true,
-    );
     placeCurrentStatus(order, input.orderId, label, cursor, records, input.now);
     return { records, cursor, hasMore: mailsMore, wroteEnd: true };
   }
@@ -1098,15 +1093,25 @@ function collectionStatusLabel(status: string | undefined): string {
   return raw ? mapped[raw] ?? raw : "未记录";
 }
 
+/** 真邮件出现后，已经写下的「发送跟进邮件」「已发送下单邮件」从会话里拿掉。 */
+function dropAutoNotes(order: OrderDoc, cursor: OrderCursor): StepDraft[] {
+  if (!hasRealMail(cursor)) {
+    return [];
+  }
+  const steps: StepDraft[] = [];
+  for (const suffix of cursor.auto) {
+    if (cursor.fp[suffix]) {
+      steps.push({ suffix, at: order.updatedTime || new Date(0).toISOString(), kind: "note", actor: "assistant", speaker: "跟进", text: "", tombstone: true });
+    }
+  }
+  cursor.auto = [];
+  return steps;
+}
+
 function noteSteps(order: OrderDoc, cursor: OrderCursor, realMail: boolean): StepDraft[] {
   const steps: StepDraft[] = [];
   if (realMail) {
-    for (const suffix of cursor.auto) {
-      if (cursor.fp[suffix]) {
-        steps.push({ suffix, at: order.updatedTime || new Date(0).toISOString(), kind: "note", actor: "assistant", speaker: "跟进", text: "", tombstone: true });
-      }
-    }
-    cursor.auto = [];
+    steps.push(...dropAutoNotes(order, cursor));
   }
   const seen = new Set<string>();
   for (const follow of order.follows) {

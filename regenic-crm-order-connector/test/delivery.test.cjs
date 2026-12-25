@@ -1334,6 +1334,176 @@ test("an ended order still writes later influencer replies and sent mail", async
   assert.equal(left.records.some((record) => record.external_id === "a:mail-m-after-leave"), false);
 });
 
+test("an ended order still writes mail that arrived before a later collection", async () => {
+  const ended = await advanceUntilSettled(order({ status: "ABANDONED", inDeliveryView: true }));
+  assert.equal(ended.cursor.ended, true);
+  const reply = {
+    id: "m-before-collect",
+    folder: "INBOX",
+    subject: "档期",
+    content: "下周可以拍",
+    sentDate: "2026-11-07T12:00:00.000Z",
+    updatedTime: "2026-11-07T12:00:00.000Z",
+    campaignId: "camp",
+    projectFieldId: "a",
+  };
+  const synced = await advanceDelivery({
+    orderId: "a",
+    order: order({
+      status: "ABANDONED",
+      inDeliveryView: true,
+      collections: [{
+        customerRecordId: "cust-after-end",
+        date: "2026-11-08T00:00:00.000Z",
+        amount: 3000,
+        status: "COLLECTED",
+      }],
+    }),
+    project: null,
+    store: emptyStore({ mails: [reply] }),
+    cursor: ended.cursor,
+    pageSize: 20,
+    now: "2026-11-08T10:00:00.000Z",
+  });
+  const replyRecord = synced.records.find((record) => record.external_id === "a:mail-m-before-collect");
+  assert.equal(replyRecord?.operation, "create");
+  assert.match(recordText(replyRecord), /下周可以拍/);
+  assert.equal(synced.records.some((record) => String(record.external_id).includes(":collect-")), true);
+  assert.equal(synced.cursor.ended, true);
+
+  const again = await advanceDelivery({
+    orderId: "a",
+    order: order({
+      status: "ABANDONED",
+      inDeliveryView: true,
+      collections: [{
+        customerRecordId: "cust-after-end",
+        date: "2026-11-08T00:00:00.000Z",
+        amount: 3000,
+        status: "COLLECTED",
+      }],
+    }),
+    project: null,
+    store: emptyStore({ mails: [reply] }),
+    cursor: synced.cursor,
+    pageSize: 20,
+    now: "2026-11-08T11:00:00.000Z",
+  });
+  assert.equal(again.records.some((record) => record.external_id === "a:mail-m-before-collect"), false);
+});
+
+test("an ended abnormal order still writes mail that arrived before awaiting-feedback", async () => {
+  const ended = await advanceUntilSettled(order({ status: "ABNORMAL_HANDLING", inDeliveryView: true }));
+  assert.equal(ended.cursor.ended, true);
+  const reply = {
+    id: "m-before-awaiting",
+    folder: "INBOX",
+    subject: "修改",
+    content: "脚本已改",
+    sentDate: "2026-11-06T11:30:00.000Z",
+    updatedTime: "2026-11-06T11:30:00.000Z",
+    campaignId: "camp",
+    projectFieldId: "a",
+  };
+  const marked = await advanceDelivery({
+    orderId: "a",
+    order: order({
+      status: "ABNORMAL_HANDLING",
+      inDeliveryView: true,
+      awaitingCustomerFeedback: true,
+      awaitingCustomerFeedbackAt: "2026-11-06T12:00:00.000Z",
+      awaitingCustomerFeedbackBy: "张三",
+      updatedTime: "2026-11-06T12:00:00.000Z",
+    }),
+    project: null,
+    store: emptyStore({ mails: [reply] }),
+    cursor: ended.cursor,
+    pageSize: 20,
+    now: "2026-11-06T12:05:00.000Z",
+  });
+  const replyRecord = marked.records.find((record) => record.external_id === "a:mail-m-before-awaiting");
+  assert.equal(replyRecord?.operation, "create");
+  assert.match(recordText(replyRecord), /脚本已改/);
+  assert.equal(marked.records.filter((record) => String(record.external_id).includes(":awaiting-on-")).length, 1);
+  assert.equal(marked.cursor.ended, true);
+});
+
+test("removing an old end sentence does not skip mail that arrived before the order update", async () => {
+  const ended = await advanceUntilSettled(order({ status: "ABANDONED", inDeliveryView: true }));
+  const cursor = parseOrderCursor(JSON.stringify({
+    ...ended.cursor,
+    fp: { ...ended.cursor.fp, "end-done": "old" },
+  }));
+  const reply = {
+    id: "m-before-end-drop",
+    folder: "INBOX",
+    subject: "补充",
+    content: "素材已发",
+    sentDate: "2026-11-06T11:00:00.000Z",
+    updatedTime: "2026-11-06T11:00:00.000Z",
+    campaignId: "camp",
+    projectFieldId: "a",
+  };
+  const first = await advanceDelivery({
+    orderId: "a",
+    order: order({
+      status: "ABANDONED",
+      inDeliveryView: true,
+      updatedTime: "2026-11-06T12:00:00.000Z",
+    }),
+    project: null,
+    store: emptyStore({ mails: [reply] }),
+    cursor,
+    pageSize: 20,
+    now: "2026-11-06T12:05:00.000Z",
+  });
+  const replyRecord = first.records.find((record) => record.external_id === "a:mail-m-before-end-drop");
+  assert.equal(replyRecord?.operation, "create");
+  assert.match(recordText(replyRecord), /素材已发/);
+  assert.equal(first.records.find((record) => record.external_id === "a:end-done")?.operation, "tombstone");
+  assert.equal(first.cursor.fp["end-done"], undefined);
+});
+
+test("an ended order drops auto follow notes when the first real mail arrives", async () => {
+  const ended = await advanceUntilSettled(order({
+    status: "ABANDONED",
+    inDeliveryView: true,
+    follows: [{ followTime: "2026-11-06T08:00:00.000Z", followerName: "系统", followContent: "发送跟进邮件：你好" }],
+  }));
+  assert.equal(ended.cursor.ended, true);
+  assert.equal(Object.keys(ended.cursor.fp).some((suffix) => suffix.startsWith("note-auto-")), true);
+  const later = await advanceDelivery({
+    orderId: "a",
+    order: order({
+      status: "ABANDONED",
+      inDeliveryView: true,
+      follows: [
+        { followTime: "2026-11-06T08:00:00.000Z", followerName: "系统", followContent: "发送跟进邮件：你好" },
+        { followTime: "2026-11-06T12:10:00.000Z", followerName: "运营", followContent: "结束后又记了一条" },
+      ],
+    }),
+    project: null,
+    store: emptyStore({
+      mails: [{
+        id: "m-first-after-end",
+        folder: "SENT",
+        subject: "你好",
+        content: "正文",
+        sentDate: "2026-11-06T12:00:00.000Z",
+        campaignId: "camp",
+        projectFieldId: "a",
+      }],
+    }),
+    cursor: ended.cursor,
+    pageSize: 20,
+    now: "2026-11-06T12:30:00.000Z",
+  });
+  assert.equal(later.records.some((record) => record.external_id === "a:mail-m-first-after-end"), true);
+  assert.equal(later.records.some((record) => record.operation === "tombstone" && record.external_id.includes(":note-auto-")), true);
+  assert.equal(later.records.some((record) => String(record.external_id).includes(":note-") && !String(record.external_id).includes(":note-auto-")), false);
+  assert.equal(later.cursor.ended, true);
+});
+
 test("abandoning a live order syncs the new log before the conversation ends", async () => {
   const following = await runUntilLive(order({ status: "FOLLOWING" }));
   assert.equal(following.cursor.stage, "live");
