@@ -1602,6 +1602,72 @@ test("an ended order finishes later mail pages before a newer collection moves t
   assert.equal(seen.some((record) => String(record.external_id).includes(":collect-")), true);
 });
 
+test("an already ended order still rereads skipped mail when the log text is old", async () => {
+  const ended = await advanceUntilSettled(order({ status: "ABANDONED", inDeliveryView: true }));
+  const cursor = parseOrderCursor(JSON.stringify({
+    ...ended.cursor,
+    endedMailCatchup: false,
+    logText: 0,
+    watermark: "2026-11-08T00:00:00.000Z",
+  }));
+  const reply = {
+    id: "m-old-log-text",
+    folder: "INBOX",
+    subject: "档期",
+    content: "旧写法期间回的",
+    sentDate: "2026-11-07T12:00:00.000Z",
+    updatedTime: "2026-11-07T12:00:00.000Z",
+    campaignId: "camp",
+    projectFieldId: "a",
+  };
+  const caught = await advanceDelivery({
+    orderId: "a",
+    order: order({ status: "ABANDONED", inDeliveryView: true }),
+    project: null,
+    store: emptyStore({ mails: [reply] }),
+    cursor,
+    pageSize: 20,
+    now: "2026-11-08T10:00:00.000Z",
+  });
+  const replyRecord = caught.records.find((record) => record.external_id === "a:mail-m-old-log-text");
+  assert.equal(replyRecord?.operation, "create");
+  assert.match(recordText(replyRecord), /旧写法期间回的/);
+  assert.equal(caught.cursor.endedMailCatchup, true);
+});
+
+test("an already ended order still rereads skipped mail when the ended status changes", async () => {
+  const ended = await advanceUntilSettled(order({ status: "COMPLETED", inDeliveryView: true }));
+  const cursor = parseOrderCursor(JSON.stringify({
+    ...ended.cursor,
+    endedMailCatchup: false,
+    watermark: "2026-11-08T00:00:00.000Z",
+  }));
+  const reply = {
+    id: "m-status-changed",
+    folder: "INBOX",
+    subject: "结算",
+    content: "状态改完后才看到",
+    sentDate: "2026-11-07T12:00:00.000Z",
+    updatedTime: "2026-11-07T12:00:00.000Z",
+    campaignId: "camp",
+    projectFieldId: "a",
+  };
+  const caught = await advanceDelivery({
+    orderId: "a",
+    order: order({ status: "SETTLED_COMPLETED", inDeliveryView: true }),
+    project: null,
+    store: emptyStore({ mails: [reply] }),
+    cursor,
+    pageSize: 20,
+    now: "2026-11-08T10:00:00.000Z",
+  });
+  const replyRecord = caught.records.find((record) => record.external_id === "a:mail-m-status-changed");
+  assert.equal(replyRecord?.operation, "create");
+  assert.match(recordText(replyRecord), /状态改完后才看到/);
+  assert.equal(caught.cursor.endedMailCatchup, true);
+  assert.equal(caught.cursor.status, "SETTLED_COMPLETED");
+});
+
 test("abandoning a live order syncs the new log before the conversation ends", async () => {
   const following = await runUntilLive(order({ status: "FOLLOWING" }));
   assert.equal(following.cursor.stage, "live");

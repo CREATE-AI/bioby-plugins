@@ -147,14 +147,27 @@ export async function advanceDelivery(input: {
     return finishClosed(input.orderId, input.order, input.project, cursor, input.now);
   }
   const order = input.order;
+  if (cursor.ended && !isEndedStatus(order.status)) {
+    cursor.ended = false;
+  }
+  const label = conversationLabel(order, input.project);
+  const records: IngestRecord[] = [];
+  // 已经结束的旧会话先把邮件重读完。状态又变了，或变更记录还要改写法，也不能先走普通增量，否则漏掉的信会被标成已经补过。
+  if (isEndedStatus(order.status) && cursor.ended && !cursor.endedMailCatchup) {
+    startEndedMailCatchup(cursor);
+    const mailsMore = await pullMails(input, cursor, label, records, input.pageSize, true);
+    if (mailsMore) {
+      placeCurrentStatus(order, input.orderId, label, cursor, records, input.now);
+      return { records, cursor, hasMore: true, wroteEnd: true };
+    }
+    cursor.endedMailCatchup = true;
+  }
   if (
     isEndedStatus(order.status) &&
     cursor.ended &&
     cursor.status === order.status &&
     (cursor.logText ?? 0) >= DELIVERY_LOG_TEXT_VERSION
   ) {
-    const records: IngestRecord[] = [];
-    const label = conversationLabel(order, input.project);
     startEndedMailCatchup(cursor);
     // 先按旧水位拉信。回款、待客户反馈和结束句作废都会把水位往后推，邮件没拉完就写这些步骤，下一页会把更早到的新邮件跳过。
     const mailsMore = await pullMails(input, cursor, label, records, input.pageSize, true);
@@ -162,7 +175,6 @@ export async function advanceDelivery(input: {
       placeCurrentStatus(order, input.orderId, label, cursor, records, input.now);
       return { records, cursor, hasMore: true, wroteEnd: true };
     }
-    cursor.endedMailCatchup = true;
     emit(order, label, cursor, records, dropAutoNotes(order, cursor));
     upgradeContextCard(order, input.project, cursor, records);
     // 异常处理算结束，CRM 仍允许打上或取消待客户反馈。卡片、属性和标记步骤继续跟上。
@@ -176,11 +188,6 @@ export async function advanceDelivery(input: {
     placeCurrentStatus(order, input.orderId, label, cursor, records, input.now);
     return { records, cursor, hasMore: false, wroteEnd: true };
   }
-  if (cursor.ended && !isEndedStatus(order.status)) {
-    cursor.ended = false;
-  }
-  const label = conversationLabel(order, input.project);
-  const records: IngestRecord[] = [];
   if ((cursor.face ?? 0) < 1) {
     emit(order, label, cursor, records, storedFaceSteps(order, input.project, cursor));
     cursor.face = 1;
@@ -458,10 +465,13 @@ function finishEnded(
   now: string,
 ): void {
   dropEndNote(order, project, cursor, records, now);
+  // 这版之后才结束的订单，结束前邮件一直在拉。已经结束的旧会话要等重读做完，不能在这里标成做过。
+  if (!cursor.ended) {
+    cursor.endedMailCatchup = true;
+  }
   cursor.ended = true;
   cursor.stage = "live";
   cursor.status = order.status;
-  cursor.endedMailCatchup = true;
 }
 
 /** 旧游标结束时没有继续读信。第一次再检查时从头读邮件，已经写过的信按原编号跳过。 */
