@@ -1504,6 +1504,104 @@ test("an ended order drops auto follow notes when the first real mail arrives", 
   assert.equal(later.cursor.ended, true);
 });
 
+test("an already ended order rereads mail that the old watermark skipped", async () => {
+  const ended = await advanceUntilSettled(order({ status: "ABANDONED", inDeliveryView: true }));
+  const cursor = parseOrderCursor(JSON.stringify({
+    ...ended.cursor,
+    endedMailCatchup: false,
+    watermark: "2026-11-08T00:00:00.000Z",
+  }));
+  const reply = {
+    id: "m-behind-watermark",
+    folder: "INBOX",
+    subject: "档期",
+    content: "结束之后回的",
+    sentDate: "2026-11-07T12:00:00.000Z",
+    updatedTime: "2026-11-07T12:00:00.000Z",
+    campaignId: "camp",
+    projectFieldId: "a",
+  };
+  const caught = await advanceDelivery({
+    orderId: "a",
+    order: order({ status: "ABANDONED", inDeliveryView: true }),
+    project: null,
+    store: emptyStore({ mails: [reply] }),
+    cursor,
+    pageSize: 20,
+    now: "2026-11-08T10:00:00.000Z",
+  });
+  const replyRecord = caught.records.find((record) => record.external_id === "a:mail-m-behind-watermark");
+  assert.equal(replyRecord?.operation, "create");
+  assert.match(recordText(replyRecord), /结束之后回的/);
+  assert.equal(caught.cursor.endedMailCatchup, true);
+  assert.equal(caught.cursor.ended, true);
+
+  const again = await advanceDelivery({
+    orderId: "a",
+    order: order({ status: "ABANDONED", inDeliveryView: true }),
+    project: null,
+    store: emptyStore({ mails: [reply] }),
+    cursor: caught.cursor,
+    pageSize: 20,
+    now: "2026-11-08T11:00:00.000Z",
+  });
+  assert.equal(again.records.some((record) => record.external_id === "a:mail-m-behind-watermark"), false);
+});
+
+test("an ended order finishes later mail pages before a newer collection moves the watermark", async () => {
+  const ended = await advanceUntilSettled(order({ status: "ABANDONED", inDeliveryView: true }));
+  assert.equal(ended.cursor.endedMailCatchup, true);
+  const mail = (id, sentDate) => ({
+    id,
+    folder: "INBOX",
+    subject: id,
+    content: id,
+    sentDate,
+    updatedTime: sentDate,
+    campaignId: "camp",
+    projectFieldId: "a",
+  });
+  const mails = [
+    mail("m-page-1", "2026-11-07T10:00:00.000Z"),
+    mail("m-page-2", "2026-11-07T11:00:00.000Z"),
+    mail("m-page-3", "2026-11-07T12:00:00.000Z"),
+  ];
+  const row = {
+    customerRecordId: "cust-page",
+    date: "2026-11-08T00:00:00.000Z",
+    amount: 3000,
+    status: "COLLECTED",
+  };
+  const seen = [];
+  let cursor = ended.cursor;
+  let last = null;
+  for (let i = 0; i < 6; i += 1) {
+    last = await advanceDelivery({
+      orderId: "a",
+      order: order({ status: "ABANDONED", inDeliveryView: true, collections: [row] }),
+      project: null,
+      store: emptyStore({ mails }),
+      cursor,
+      pageSize: 2,
+      now: "2026-11-08T10:00:00.000Z",
+    });
+    seen.push(...last.records);
+    cursor = last.cursor;
+    if (i === 0) {
+      assert.equal(last.hasMore, true);
+      assert.equal(last.records.some((record) => String(record.external_id).includes(":collect-")), false);
+    }
+    if (!last.hasMore) {
+      break;
+    }
+  }
+  assert.equal(last.hasMore, false);
+  assert.equal(seen.some((record) => record.external_id === "a:mail-m-page-1"), true);
+  assert.equal(seen.some((record) => record.external_id === "a:mail-m-page-2"), true);
+  assert.equal(seen.some((record) => record.external_id === "a:mail-m-page-3"), true);
+  assert.equal(seen.some((record) => String(record.external_id).includes(":collect-")), true);
+});
+
 test("abandoning a live order syncs the new log before the conversation ends", async () => {
   const following = await runUntilLive(order({ status: "FOLLOWING" }));
   assert.equal(following.cursor.stage, "live");

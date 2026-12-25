@@ -66,6 +66,11 @@ export interface OrderCursor {
   awaitingFeedback?: boolean;
   /** 这一轮标记已经在会话里写过「待客户反馈」。状态暂时离开徽章范围时仍留着。 */
   awaitingAnnounced?: boolean;
+  /**
+   * 结束期间旧代码只推水位、不读信。已经结束的订单要把邮件从头再读一遍，补上被水位跳过的信。
+   * 这版之后才结束的订单，结束时邮件已经拉完，直接记成做过。
+   */
+  endedMailCatchup?: boolean;
 }
 
 /** 变更记录的写法版本。旧游标低于这个数时，会把 AI 内审再写一遍。 */
@@ -150,8 +155,14 @@ export async function advanceDelivery(input: {
   ) {
     const records: IngestRecord[] = [];
     const label = conversationLabel(order, input.project);
-    // 先按旧水位拉信。回款、待客户反馈和结束句作废都会把水位往后推，放在拉信前面会把更早到的新邮件跳过。
+    startEndedMailCatchup(cursor);
+    // 先按旧水位拉信。回款、待客户反馈和结束句作废都会把水位往后推，邮件没拉完就写这些步骤，下一页会把更早到的新邮件跳过。
     const mailsMore = await pullMails(input, cursor, label, records, input.pageSize, true);
+    if (mailsMore) {
+      placeCurrentStatus(order, input.orderId, label, cursor, records, input.now);
+      return { records, cursor, hasMore: true, wroteEnd: true };
+    }
+    cursor.endedMailCatchup = true;
     emit(order, label, cursor, records, dropAutoNotes(order, cursor));
     upgradeContextCard(order, input.project, cursor, records);
     // 异常处理算结束，CRM 仍允许打上或取消待客户反馈。卡片、属性和标记步骤继续跟上。
@@ -163,7 +174,7 @@ export async function advanceDelivery(input: {
     dropEndNote(order, input.project, cursor, records, input.now);
     // 会话已经结束，跟进、变更日志和决策不再追加。达人来信和这张单后来发出的信仍按水位补上。
     placeCurrentStatus(order, input.orderId, label, cursor, records, input.now);
-    return { records, cursor, hasMore: mailsMore, wroteEnd: true };
+    return { records, cursor, hasMore: false, wroteEnd: true };
   }
   if (cursor.ended && !isEndedStatus(order.status)) {
     cursor.ended = false;
@@ -450,6 +461,17 @@ function finishEnded(
   cursor.ended = true;
   cursor.stage = "live";
   cursor.status = order.status;
+  cursor.endedMailCatchup = true;
+}
+
+/** 旧游标结束时没有继续读信。第一次再检查时从头读邮件，已经写过的信按原编号跳过。 */
+function startEndedMailCatchup(cursor: OrderCursor): void {
+  if (cursor.endedMailCatchup || cursor.mailRewind === "started") {
+    return;
+  }
+  cursor.mailAfter = null;
+  cursor.mailRewind = "started";
+  cursor.mailRewindText = MAIL_TEXT_VERSION;
 }
 
 /** 以前写过的结束句删掉。交付状态那条还在，这句是重复的。 */
