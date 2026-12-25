@@ -1589,6 +1589,7 @@ test("an ended order finishes later mail pages before a newer collection moves t
     cursor = last.cursor;
     if (i === 0) {
       assert.equal(last.hasMore, true);
+      assert.equal(last.wroteEnd, false);
       assert.equal(last.records.some((record) => String(record.external_id).includes(":collect-")), false);
     }
     if (!last.hasMore) {
@@ -1596,6 +1597,7 @@ test("an ended order finishes later mail pages before a newer collection moves t
     }
   }
   assert.equal(last.hasMore, false);
+  assert.equal(last.wroteEnd, true);
   assert.equal(seen.some((record) => record.external_id === "a:mail-m-page-1"), true);
   assert.equal(seen.some((record) => record.external_id === "a:mail-m-page-2"), true);
   assert.equal(seen.some((record) => record.external_id === "a:mail-m-page-3"), true);

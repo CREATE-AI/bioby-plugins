@@ -158,7 +158,7 @@ export async function advanceDelivery(input: {
     const mailsMore = await pullMails(input, cursor, label, records, input.pageSize, true);
     if (mailsMore) {
       placeCurrentStatus(order, input.orderId, label, cursor, records, input.now);
-      return { records, cursor, hasMore: true, wroteEnd: true };
+      return { records, cursor, hasMore: true, wroteEnd: false };
     }
     cursor.endedMailCatchup = true;
   }
@@ -173,7 +173,7 @@ export async function advanceDelivery(input: {
     const mailsMore = await pullMails(input, cursor, label, records, input.pageSize, true);
     if (mailsMore) {
       placeCurrentStatus(order, input.orderId, label, cursor, records, input.now);
-      return { records, cursor, hasMore: true, wroteEnd: true };
+      return { records, cursor, hasMore: true, wroteEnd: false };
     }
     emit(order, label, cursor, records, dropAutoNotes(order, cursor));
     upgradeContextCard(order, input.project, cursor, records);

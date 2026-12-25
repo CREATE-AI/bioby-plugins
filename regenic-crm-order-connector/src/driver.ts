@@ -197,7 +197,7 @@ export const crmDeliverySyncDriver: ChannelDriver = {
               now,
               keepExternalSubmit: selectionOf(installation.config) === "after_external",
             });
-            if (advanced.wroteEnd) {
+            if (advanced.wroteEnd && !advanced.hasMore) {
               markDeliveryEndWritten(installation.id, orderId);
             }
             const nextCursor = JSON.stringify(advanced.cursor);
