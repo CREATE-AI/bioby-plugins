@@ -1244,6 +1244,7 @@ test("an ended order still in the delivery view is marked done and then stays qu
   assert.equal(quiet.records.length, 0);
   assert.equal(quiet.wroteEnd, true);
   assert.equal(quiet.hasMore, false);
+  assert.equal(quiet.cursor.ended, true);
 
   const reopened = await advanceDelivery({
     orderId: "a",
@@ -1256,6 +1257,81 @@ test("an ended order still in the delivery view is marked done and then stays qu
   });
   assert.equal(reopened.cursor.ended, false);
   assert.equal(reopened.records.some((record) => String(record.external_id).endsWith(":end-done")), false);
+});
+
+test("an ended order still writes later influencer replies and sent mail", async () => {
+  const ended = await advanceUntilSettled(order({ status: "ABANDONED", inDeliveryView: true }));
+  assert.equal(ended.cursor.ended, true);
+  const reply = {
+    id: "m-reply",
+    folder: "INBOX",
+    subject: "档期",
+    content: "这周可以拍",
+    sentDate: "2026-11-06T12:00:00.000Z",
+    updatedTime: "2026-11-06T12:00:00.000Z",
+    campaignId: "camp",
+    projectFieldId: "a",
+  };
+  const sent = {
+    id: "m-sent",
+    folder: "SENT",
+    subject: "回复档期",
+    content: "收到",
+    sentDate: "2026-11-06T12:10:00.000Z",
+    updatedTime: "2026-11-06T12:10:00.000Z",
+    campaignId: "camp",
+    projectFieldId: "a",
+    messageId: "m-sent@x.com",
+  };
+  const later = await advanceDelivery({
+    orderId: "a",
+    order: order({ status: "ABANDONED", inDeliveryView: true }),
+    project: null,
+    store: emptyStore({ mails: [reply, sent] }),
+    cursor: ended.cursor,
+    pageSize: 20,
+    now: "2026-11-06T12:20:00.000Z",
+  });
+  const replyRecord = later.records.find((record) => record.external_id === "a:mail-m-reply");
+  const sentRecord = later.records.find((record) => record.external_id === "a:mail-m-sent");
+  assert.equal(replyRecord?.operation, "create");
+  assert.equal(recordSpeaker(replyRecord), "小明");
+  assert.match(recordText(replyRecord), /这周可以拍/);
+  assert.equal(sentRecord?.operation, "create");
+  assert.match(recordText(sentRecord), /收到/);
+  assert.equal(later.cursor.ended, true);
+  assert.equal(later.wroteEnd, true);
+  assert.equal(later.records.some((record) => String(record.external_id).includes(":note-")), false);
+
+  const again = await advanceDelivery({
+    orderId: "a",
+    order: order({ status: "ABANDONED", inDeliveryView: true }),
+    project: null,
+    store: emptyStore({ mails: [reply, sent] }),
+    cursor: later.cursor,
+    pageSize: 20,
+    now: "2026-11-06T12:30:00.000Z",
+  });
+  assert.equal(again.records.length, 0);
+  assert.equal(again.cursor.ended, true);
+
+  const left = await advanceDelivery({
+    orderId: "a",
+    order: order({ status: "ABANDONED", inDeliveryView: false }),
+    project: null,
+    store: emptyStore({
+      mails: [{
+        ...reply,
+        id: "m-after-leave",
+        sentDate: "2026-11-06T13:00:00.000Z",
+        updatedTime: "2026-11-06T13:00:00.000Z",
+      }],
+    }),
+    cursor: again.cursor,
+    pageSize: 20,
+    now: "2026-11-06T13:10:00.000Z",
+  });
+  assert.equal(left.records.some((record) => record.external_id === "a:mail-m-after-leave"), false);
 });
 
 test("abandoning a live order syncs the new log before the conversation ends", async () => {

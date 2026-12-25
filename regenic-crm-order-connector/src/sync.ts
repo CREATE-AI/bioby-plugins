@@ -158,8 +158,17 @@ export async function advanceDelivery(input: {
     }
     emit(order, label, cursor, records, collectionSteps(order, cursor));
     dropEndNote(order, input.project, cursor, records, input.now);
+    // 会话已经结束，跟进、变更日志和决策不再追加。达人来信和这张单后来发出的信仍按水位补上。
+    const mailsMore = await pullMails(
+      input,
+      cursor,
+      label,
+      records,
+      Math.max(1, input.pageSize - records.length),
+      true,
+    );
     placeCurrentStatus(order, input.orderId, label, cursor, records, input.now);
-    return { records, cursor, hasMore: false, wroteEnd: true };
+    return { records, cursor, hasMore: mailsMore, wroteEnd: true };
   }
   if (cursor.ended && !isEndedStatus(order.status)) {
     cursor.ended = false;

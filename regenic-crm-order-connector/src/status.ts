@@ -17,7 +17,7 @@ export const OPEN_STATUSES = [
   "PUBLISHED",
 ] as const;
 
-/** 这些交付状态表示订单已结束。会话写成 done，之后不再追加。 */
+/** 这些交付状态表示订单已结束。会话写成 done。之后仍补这张单的新邮件，跟进、变更日志和决策不再追加。 */
 export const ENDED_STATUSES = [
   "COMPLETED",
   "SETTLED_COMPLETED",
